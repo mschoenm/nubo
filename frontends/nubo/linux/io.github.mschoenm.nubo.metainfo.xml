@@ -71,6 +71,15 @@
   <!-- Newest first. `cargo xtask release-notes` turns the newest one into the notes of the
        GitHub release, and CI checks that it is the version in Cargo.toml. -->
   <releases>
+    <release version="0.14.2" date="2026-12-06">
+      <description>
+        <p>A security update for the library Nubo uses to read web addresses.</p>
+        <ul>
+          <li>Updated the web address library, which could crash on a specially made address with thousands of nested blob: parts</li>
+          <li>Save states made by Nubo 0.4.0 to 0.14.1 still load</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.14.1" date="2026-11-18">
       <description>
         <p>Games with the same file name keep their saves apart in more cases, and a game the browser couldn't keep no longer uses another game's save.</p>
