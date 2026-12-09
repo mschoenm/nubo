@@ -3,16 +3,19 @@
 //! outside them, so a deleted one leaves "Continue playing" right away too
 //! (the `desktop` feature). It uses the operating system's own change
 //! notifications, through `notify-debouncer-full`, so it costs nothing
-//! while nothing changes. Linux also reports files and folders that are
-//! only opened or read, as the library's own scans do; those are ignored,
-//! or every scan would start the next one.
+//! while nothing changes. Files and folders that are only opened or read,
+//! as the library's own scans do, are left out, or every scan would start
+//! the next one; a file closed after writing counts, since that is when a
+//! copied game is complete.
 
 use super::WatchEvent;
 use crate::rom::EXTENSIONS;
 use crate::settings::LibraryFolder;
 use notify_debouncer_full::notify::event::{AccessKind, AccessMode};
-use notify_debouncer_full::notify::{self, EventKind, RecommendedWatcher, RecursiveMode};
-use notify_debouncer_full::{DebounceEventResult, Debouncer, NoCache, new_debouncer_opt};
+use notify_debouncer_full::notify::{
+    self, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode,
+};
+use notify_debouncer_full::{Config, DebounceEventResult, Debouncer, NoCache, new_debouncer_opt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -55,11 +58,18 @@ pub fn watch(
     report: impl Fn(WatchEvent) + Send + 'static,
 ) -> Watching {
     let (watched_folders, watched_games) = (folders.to_vec(), games.to_vec());
+    // Changes, and files closed after writing; not files only opened or
+    // read (see `changes`).
+    let config = Config::default()
+        .with_timeout(QUIET_TIME)
+        .with_notify_config(
+            notify::Config::default()
+                .with_event_kinds(EventKindMask::CORE | EventKindMask::ACCESS_CLOSE),
+        );
     // No cache of file IDs: it only pairs up renames, and filling it would
     // read every library folder each time watching starts.
     let debouncer = new_debouncer_opt(
-        QUIET_TIME,
-        None,
+        config,
         move |result: DebounceEventResult| {
             let event = match result {
                 Ok(events)
@@ -85,7 +95,6 @@ pub fn watch(
             report(event);
         },
         NoCache,
-        notify::Config::default(),
     );
 
     let mut debouncer = match debouncer {
