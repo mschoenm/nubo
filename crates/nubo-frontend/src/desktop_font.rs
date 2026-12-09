@@ -43,8 +43,8 @@ fn family_names(font: &str) -> Vec<String> {
 #[cfg(target_os = "linux")]
 mod portal {
     use std::time::Duration;
-    use zbus::blocking::connection;
-    use zbus::zvariant::Value;
+    use zbus::Variant;
+    use zbus::connection;
 
     /// The settings that name the desktop's font, as a namespace and a key
     /// of the portal's Settings interface: GNOME's, then KDE's.
@@ -57,34 +57,47 @@ mod portal {
     const TIMEOUT: Duration = Duration::from_secs(1);
 
     /// The desktop's font setting as the portal gives it, or `None` when
-    /// there is no portal or it names no font.
+    /// there is no portal or it names no font. Blocks until the portal
+    /// answers, on zbus's own runtime for the calling thread.
     pub fn font() -> Option<String> {
-        let connection = connection::Builder::session()
-            .ok()?
-            .method_timeout(TIMEOUT)
-            .build()
-            .ok()?;
-        FONT_SETTINGS.iter().find_map(|(namespace, key)| {
-            let reply = connection
-                .call_method(
-                    Some("org.freedesktop.portal.Desktop"),
-                    "/org/freedesktop/portal/desktop",
-                    Some("org.freedesktop.portal.Settings"),
-                    "Read",
-                    &(namespace, key),
-                )
+        zbus::block_on(async {
+            let connection = connection::Builder::session()
+                .method_timeout(TIMEOUT)
+                .build()
+                .await
                 .ok()?;
-            let body = reply.body();
-            let mut value: Value<'_> = body.deserialize().ok()?;
-            // `Read` wraps the setting in a second variant; the newer
-            // `ReadOne` doesn't, but older portals lack it.
-            while let Value::Value(inner) = value {
-                value = *inner;
+            for (namespace, key) in FONT_SETTINGS {
+                if let Some(font) = read(&connection, namespace, key).await {
+                    return Some(font);
+                }
             }
-            String::try_from(&value)
-                .ok()
-                .filter(|font| !font.is_empty())
+            None
         })
+    }
+
+    /// One font setting from the portal, or `None` when it has no such
+    /// setting or the setting is empty.
+    async fn read(connection: &zbus::Connection, namespace: &str, key: &str) -> Option<String> {
+        let reply = connection
+            .call_method(
+                Some("org.freedesktop.portal.Desktop"),
+                "/org/freedesktop/portal/desktop",
+                Some("org.freedesktop.portal.Settings"),
+                "Read",
+                &(namespace, key),
+            )
+            .await
+            .ok()?;
+        let body = reply.body();
+        let mut value: Variant<'_> = body.deserialize().ok()?;
+        // `Read` wraps the setting in a second variant; the newer
+        // `ReadOne` doesn't, but older portals lack it.
+        while let Variant::Variant(inner) = value {
+            value = *inner;
+        }
+        String::try_from(&value)
+            .ok()
+            .filter(|font| !font.is_empty())
     }
 }
 
