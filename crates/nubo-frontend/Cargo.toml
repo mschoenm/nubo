@@ -102,11 +102,11 @@ web-sys = { version = "0.3", features = [
     "Window",
 ], optional = true }
 
-# The desktop portal, which names the desktop's font (src/desktop_font.rs).
-# Iced already uses zbus to read the light or dark style, with the same
-# features.
+# The desktop portal, which names the desktop's font (src/desktop_font.rs),
+# with zbus's own runtime for `block_on`. Iced still reads the light or
+# dark style with zbus 5, so the app holds both until Iced moves to 6.
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"], optional = true }
+zbus = { version = "6", default-features = false, features = ["default-rt"], optional = true }
 
 [dev-dependencies]
 futures = { version = "0.3", default-features = false, features = ["std", "executor"] }
