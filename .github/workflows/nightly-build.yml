@@ -3,8 +3,8 @@ name: Nightly build
 # Once a scheduled (or hand-started) nightly run has passed every check,
 # publishes its Flatpaks, Windows files and RetroArch cores as the "nightly"
 # pre-release, replacing the one before. The Metrics job and the wiki push
-# measure and record rather than check, so a night where only they failed is
-# still published. Skipped when main hasn't changed since the last nightly
+# measure and record rather than check, and the last job only starts the
+# nightly review, so a night where only they failed is still published. Skipped when main hasn't changed since the last nightly
 # build. Pre-releases don't count as GitHub's latest release, so the stable
 # version stays the default download.
 on:
@@ -40,7 +40,7 @@ jobs:
         id: checks
         run: |
           failed=$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN/jobs?per_page=100" \
-            --jq '.jobs[] | select(.name != "Metrics" and .name != "Push the wiki")
+            --jq '.jobs[] | select(.name != "Metrics" and .name != "Push the wiki" and .name != "Start the nightly review")
               | select(.conclusion != "success" and .conclusion != "skipped") | .name')
           if [ -n "$failed" ]; then
             echo "Not published, since these checks didn't pass:"

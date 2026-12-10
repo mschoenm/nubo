@@ -2,11 +2,11 @@ name: Nightly
 
 # The checks too slow for every pull request, and the nightly metrics. GitHub
 # emails whoever last changed the schedule below when a scheduled run fails.
-# It runs at 23:17 UTC (01:17 Amsterdam time in summer, 00:17 in winter),
-# so that even the slowest job is done before the nightly review starts at
-# 04:07 Amsterdam time (see docs/NIGHTLY_REVIEW.md), even when GitHub starts
-# it an hour or two late. GitHub reads the cron in UTC: a `timezone` key
-# under it is ignored.
+# It runs at 23:17 UTC (01:17 Amsterdam time in summer, 00:17 in winter).
+# GitHub reads the cron in UTC: a `timezone` key under it is ignored. GitHub
+# starts scheduled runs late when Actions is busy, by up to a day, so a
+# scheduled run starts the nightly review itself when it is done (the
+# `review` job), rather than the review starting at a fixed time.
 # The dates it writes are Amsterdam dates too, so each night gets its own
 # whatever the season or a late start.
 #
@@ -514,3 +514,44 @@ jobs:
           git add metrics.jsonl rotation.json tonight.json Nightly-metrics.md
           git commit -m "Nightly metrics $(TZ=Europe/Amsterdam date +%F)"
           git push "https://x-access-token:$WIKI_TOKEN@github.com/${{ github.repository }}.wiki.git" HEAD
+
+  # Starts the nightly review (docs/NIGHTLY_REVIEW.md), a Claude cloud
+  # routine, once tonight's results are in the wiki, on scheduled runs only.
+  # It runs whatever the other jobs' results, since the review reports what
+  # failed. The routine has no schedule of its own: this call, through the
+  # routine's API trigger, is what starts it. NIGHTLY_REVIEW_TOKEN is that
+  # trigger's token, which can start this one routine and do nothing else.
+  # Making a new token in claude.ai revokes the old one, so the secret must
+  # follow. Like the wiki push, a missing token only warns, and
+  # nightly-build.yml doesn't count this job as a check.
+  review:
+    name: Start the nightly review
+    if: always() && github.event_name == 'schedule'
+    needs: [metrics, wiki]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Start the nightly review
+        env:
+          TOKEN: ${{ secrets.NIGHTLY_REVIEW_TOKEN }}
+          # The "Nubo nightly review" routine at claude.ai/code/routines.
+          ROUTINE: trig_019p9FRgDfjtGwpfrXE3Ewnx
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::warning::The nightly review wasn't started: it needs the NIGHTLY_REVIEW_TOKEN secret."
+            exit 0
+          fi
+          jq -n --arg text "Tonight's nightly run has finished: $RUN" '{text: $text}' > "$RUNNER_TEMP/body.json"
+          if ! response=$(curl -sS --fail-with-body --retry 3 --max-time 30 \
+            -X POST "https://api.anthropic.com/v1/claude_code/routines/$ROUTINE/fire" \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "anthropic-version: 2026-10-21" \
+            -H "anthropic-beta: experimental-cc-routine-2026-04-01" \
+            -H "Content-Type: application/json" \
+            --data @"$RUNNER_TEMP/body.json"); then
+            echo "::error::The nightly review couldn't be started: $response"
+            exit 1
+          fi
+          echo "Started the nightly review: $(jq -r .claude_code_session_url <<< "$response")"
