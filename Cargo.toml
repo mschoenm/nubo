@@ -33,7 +33,7 @@ edition = "2024"
 # library items in pull requests, and `cargo xtask rust-version` rejects
 # dependencies that need a newer Rust. The Flatpak build fails when the SDK's
 # Rust is another version, so this follows it.
-rust-version = "1.98"
+rust-version = "1.100"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
