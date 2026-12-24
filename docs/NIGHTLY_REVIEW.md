@@ -1,6 +1,6 @@
 # Nightly review
 
-Every night, once the nightly CI has finished, a Claude cloud routine reviews the day's changes and one small part of the code in detail, fixes what is clearly better, and opens a pull request for the morning when it changed something. This file is its instructions; the routine's prompt only points here, so the job changes through pull requests like the code. It never starts a full review of the repository (the `full-review` skill): only the maintainer asks for one.
+Every night, once the nightly CI has finished, a Claude cloud routine reviews the day's changes and one small part of the code in detail, fixes what is clearly better, and when it changed something opens a pull request, which it merges itself once every check has passed (section 7). This file is its instructions; the routine's prompt only points here, so the job changes through pull requests like the code. It never starts a full review of the repository (the `full-review` skill): only the maintainer asks for one.
 
 The nightly CI (`.github/workflows/nightly.yml`) runs first. It is scheduled for 23:17 UTC (01:17 Amsterdam time in summer, 00:17 in winter), but GitHub starts scheduled runs late when Actions is busy, sometimes by most of a day, so the review has no time of its own: the run's last job (`review`) starts it through the routine's API trigger, whatever the run's results. The routine can also be started by hand (Run now at claude.ai/code/routines), for instance after a night whose run couldn't start it. Besides the slow test suites the nightly CI measures speed, instructions and battery use (`cargo xtask benchmark-roms`, `nubo measure-efficiency`), appends them to the metrics log in the repository's wiki (`cargo xtask metrics`) and picks tonight's part (`cargo xtask review-units next`). CI is the only writer of the wiki, and only its scheduled runs write to it; the review only reads it.
 
@@ -94,4 +94,22 @@ Each night, also read the open `nightly` issues against the day's changes: close
 - **When there is nothing to change:** no pull request; the issues, if any, are the night's report.
 - **When the run can't finish** (setup fails, a tool is missing): open the issue `Nightly review failed: <date>` saying where and why.
 
-Never merge, push to `main`, force-push, delete branches, write to the wiki, or close an issue you haven't checked is fixed. End with a short summary of what you reviewed, what you changed and what you reported.
+## 7. Merge
+
+The maintainer lets this review merge its own pull request without asking, since it holds only what section 4 allows. Everything else waits for the maintainer: bugs you didn't fix are in the issues, and debatable ideas in the pull request's Suggestions.
+
+Merge tonight's pull request only when all of these are true:
+
+- You opened it tonight, from `claude/nightly-<date>`, and every commit on it is yours.
+- Every check of section 5 passed on its last commit, and the fingerprints matched.
+- It changes none of the files that set the rules for this review: this file, `.claude/`, and the Rules, Style and Pull Requests sections of the root `AGENTS.md`.
+- "CI passed" succeeded on its last commit. Wait for it in the background, for up to 30 minutes: `gh api "repos/mschoenm/nubo/commits/<sha>/check-runs?check_name=CI%20passed" --jq '.check_runs[] | [.status, .conclusion] | @tsv'`.
+- Nobody has commented on it or reviewed it.
+
+Then squash-merge exactly the commit you checked: `gh api -X PUT repos/mschoenm/nubo/pulls/<number>/merge -f merge_method=squash -f sha=<sha>`. GitHub deletes the branch itself.
+
+When CI fails because of a change of yours, fix it or take that change out, run section 5 again, push and wait once more. When CI still fails, fails for another reason or doesn't finish in time, when the branch conflicts with `main`, or when GitHub refuses the merge, leave the pull request open with a comment saying what stopped it. Never work around a check or a rule of the repository. A pull request from an earlier night is the maintainer's to merge.
+
+## Never
+
+Never merge anything but tonight's own pull request as section 7 says, push to `main`, force-push, delete branches, write to the wiki, or close an issue you haven't checked is fixed. End with a short summary of what you reviewed, what you changed, what you reported, and whether the pull request was merged or why it is still open.

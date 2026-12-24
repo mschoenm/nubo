@@ -82,7 +82,7 @@ These keep Nubo exact, players' saves safe and the code free to share. Never bre
 - **Title:** the area, a colon and what changes, in plain words: `Core: give cartridge types without RAM no RAM buffer`, `App: save where you left off as you play`. Areas in use include `Core`, `APU`, `Frontend`, `Library`, `App`, `Browser build`, `RetroArch core`, `Test ROM runner`, `Benchmark`, `xtask`, `CI`, `Nightly`, `Docs` and `Issue triage`. Pull requests are squash-merged, so the title becomes the commit on `main`.
 - **Fixes an open issue:** say `Fixes #<number>` in the description, so GitHub closes the issue when it merges.
 - **See it through.** After opening a pull request, watch it without being asked (in Claude Code on the web, subscribe to its activity) and fix what comes up: red CI, a conflict with `main` and reviewers' comments, until CI is green. No automatic review runs on this repository, so there is none to wait for.
-- **Merging waits for the maintainer's go**, then follows the `merge` skill.
+- **Merging waits for the maintainer's go**, then follows the `merge` skill. The one exception is the nightly review, which merges its own pull request of safe changes once every check has passed (`docs/NIGHTLY_REVIEW.md`, "Merge").
 - **Say what a number is.** When you name a pull request or an issue by its number in a chat message to the maintainer, or in a report such as the nightly review's pull request and comments or a full review's report, put "PR" or "issue" before the number and one or two words after it saying what it is: "PR #194 (triage setup)", "issue #156 (MBC3 clock)". Elsewhere on GitHub a bare number is fine, since GitHub shows the title.
 
 ## Sessions
