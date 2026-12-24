@@ -139,7 +139,7 @@ impl RefreshRate {
     /// The average time between refreshes in seconds, or `None` before the
     /// first tick.
     fn interval(&self) -> Option<f64> {
-        (self.total_refreshes > 0.0).then(|| self.total_time / self.total_refreshes)
+        (self.total_refreshes > 0.0).then_some(self.total_time / self.total_refreshes)
     }
 
     /// How frames are locked to the refreshes, or `None` while the screen's
