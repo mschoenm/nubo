@@ -68,6 +68,14 @@ gh api 'repos/mschoenm/nubo/actions/runs/<id>/jobs?per_page=100' --jq '.jobs[] |
 
 The run passes when it has completed and the last command prints nothing. A run on a branch doesn't touch the wiki, start the review again or publish a build.
 
+**A job that failed through no fault of the change** (GitHub had no machine for it, which its annotations say, or a download or mirror failed) gets another try. Once the whole run has completed, start its failed and cancelled jobs again, and wait as before:
+
+```bash
+gh api -X POST repos/mschoenm/nubo/actions/runs/<id>/rerun-failed-jobs
+```
+
+The run then passes by the same rule as above, on the same commit. Do this at most twice for one run, and only when the log or annotation of every failed job shows such a cause; a test that fails is never one of them. These tries don't count as failed attempts below. When the job still can't run, close the pull request with a comment naming it, so that the next night starts a new one instead of waiting for the maintainer, and go on. This is for runs on a branch only, never for the scheduled run (step 1 of the repair says why).
+
 **Squash-merge** (`gh api -X PUT repos/mschoenm/nubo/pulls/<number>/merge -f merge_method=squash -f sha=<sha>`) only when all of these are true:
 
 - You opened the pull request tonight and nobody has commented on it or reviewed it.
