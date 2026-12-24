@@ -1,6 +1,6 @@
 # Nightly review
 
-Every night, once the nightly CI has finished, a Claude cloud routine reviews the day's changes and one small part of the code in detail, fixes what is clearly better, and when it changed something opens a pull request, which it merges itself once every check has passed (section 7). This file is its instructions; the routine's prompt only points here, so the job changes through pull requests like the code. It never starts a full review of the repository (the `full-review` skill): only the maintainer asks for one.
+Every night, once the nightly CI has finished, a Claude cloud routine first repairs a failed run and updates the dependencies (`docs/MAINTENANCE.md`). Then it reviews the day's changes and one small part of the code in detail, fixes what is clearly better, and when it changed something opens a pull request, which it merges itself once every check has passed (section 7). This file is its instructions; the routine's prompt only points here, so the job changes through pull requests like the code. It never starts a full review of the repository (the `full-review` skill): only the maintainer asks for one.
 
 The nightly CI (`.github/workflows/nightly.yml`) runs first. It is scheduled for 23:17 UTC (01:17 Amsterdam time in summer, 00:17 in winter), but GitHub starts scheduled runs late when Actions is busy, sometimes by most of a day, so the review has no time of its own: the run's last job (`review`) starts it through the routine's API trigger, whatever the run's results. The routine can also be started by hand (Run now at claude.ai/code/routines), for instance after a night whose run couldn't start it. Besides the slow test suites the nightly CI measures speed, instructions and battery use (`cargo xtask benchmark-roms`, `nubo measure-efficiency`), appends them to the metrics log in the repository's wiki (`cargo xtask metrics`) and picks tonight's part (`cargo xtask review-units next`). CI is the only writer of the wiki, and only its scheduled runs write to it; the review only reads it.
 
@@ -18,13 +18,15 @@ Commands taking longer than a minute or two (builds, `cargo test-roms`, benchmar
 
 ## 2. Find tonight's work
 
+First do the maintenance in `docs/MAINTENANCE.md`: the repair of a failed nightly run (step 5 below says how to find and read tonight's run), then the dependency updates. The review below starts from `origin/main` as it is after that. While the full checks run on a maintenance branch, you may already read tonight's part, but merge the maintenance before you open the review's pull request.
+
 1. Read `AGENTS.md` first, especially its Rules and Style, and the `AGENTS.md` in the folders of the code you review (`crates/nubo-core/`, `crates/nubo-frontend/`, `frontends/*/`, `tools/*/`, `xtask/`), which describe it.
 2. Clone the wiki: `git clone --depth 1 https://github.com/mschoenm/nubo.wiki.git /tmp/wiki`. Its `tonight.json` says what to review: `part.files` (the part to read in detail), `changes_since` (the commit the day's changes start after; `null` on the first night and after a night whose commit is no longer in main's history, such as after a force-push) and `changed_files`. Use it if its `date` is today (Amsterdam time, as the nightly CI dates it); an older one means tonight's nightly CI didn't get as far as the wiki (step 5), so go on with step 3.
 3. If the wiki or today's `tonight.json` is missing, pick the part yourself: copy `/tmp/wiki/rotation.json` to `/tmp/rotation.json` if it exists, run `cargo xtask review-units next --state /tmp/rotation.json --date "$(TZ=Europe/Amsterdam date +%F)" --commit "$(git rev-parse HEAD)"`, and say in your report that the wiki wasn't up to date.
 4. The day's changes are `git log --reverse <changes_since>..origin/main`; without `changes_since`, the commits of the last 26 hours. Read their diffs, all files including docs. Beyond about 3,000 changed lines, review the files with the most changes and list the rest as not reviewed.
 5. Read tonight's CI: `gh api 'repos/mschoenm/nubo/actions/workflows/nightly.yml/runs?event=schedule&per_page=1'` gives the newest scheduled run (runs started by hand don't count), with its `run_started_at` (UTC), `status`, `conclusion`, `head_sha` and `html_url`. When that run started you, your prompt ends with a `<routine-fire-payload>` block naming it, and it is the newest scheduled run; read its jobs (`gh api 'repos/mschoenm/nubo/actions/runs/<id>/jobs?per_page=100'`), since its own `status` is still `in_progress` until its last job, the one that started you, ends. Then:
    - **When its checks passed** (a failed Metrics job, wiki push or review start alone doesn't count), `nightly-build.yml` publishes it as the `nightly` pre-release a few minutes after the run ends: the `nightly` tag points to its `head_sha` (`gh api repos/mschoenm/nubo/git/ref/tags/nightly --jq .object.sha`) and the release has 8 downloads, two Flatpaks, the Windows installer and zip and four RetroArch cores (`gh api repos/mschoenm/nubo/releases/tags/nightly --jq '.assets | length'`). Check this last, before you write the report; if it isn't published yet, the newest `nightly-build.yml` run (read like the nightly run) says why, or that it is still running.
-   - Read the Regressions section of `/tmp/wiki/Nightly-metrics.md`, and the run's warnings (`gh run view <id> --log | grep '##\[warning\]'`): one saying Flathub's linter has a newer image goes under Metrics as a suggestion to raise `LINTER` in `flatpak.yml`.
+   - Read the Regressions section of `/tmp/wiki/Nightly-metrics.md`, and the run's warnings (`gh run view <id> --log | grep '##\[warning\]'`): one saying Flathub's linter has a newer image is for the dependency updates (`docs/MAINTENANCE.md`).
 
    **Started by hand** (no `<routine-fire-payload>` block): review with what the newest scheduled run and the wiki give, and say under Metrics which night's run that was and whether it has finished. A run still going after more than an hour of `run_started_at` is stuck: report the problem `Nightly: the CI run is stuck` with its link (section 6). If the newest scheduled run started more than two days ago, report the problem `Nightly: the scheduled CI run didn't start` (section 6).
 6. Look for an open pull request of an earlier night: `gh api 'repos/mschoenm/nubo/pulls?state=open&per_page=100' --jq '.[] | select(.head.ref | startswith("claude/nightly-")) | .number'`.
@@ -38,7 +40,7 @@ Read every file of tonight's part in full, and the day's diffs. Check:
 - **Docs that drifted:** doc comments and comments that no longer match the code, references to functions, fields, constants or files that no longer exist (search for them), and the passages of the `AGENTS.md` files (the root one and the folders' ones), `docs/CI.md`, `README.md`, `BUILDING.md`, `tools/nubo-test-rom-runner/FAILING_TESTS.md` and `docs/ACCURACY_PLAN.md` that describe the reviewed code.
 - **Bugs in the day's changes.**
 
-Leave alone: dependency versions (Dependabot updates them), the timing calibration (dot positions, cycle counts and the like, which only test ROM work changes), `.github/workflows/`, `rust-toolchain.toml`, `tools/nubo-test-rom-runner/passing.txt` and the wiki.
+In the review's own changes, leave alone: dependency versions (`docs/MAINTENANCE.md` covers them), the timing calibration (dot positions, cycle counts and the like, which only test ROM work changes), `.github/workflows/`, `rust-toolchain.toml`, `tools/nubo-test-rom-runner/passing.txt` and the wiki.
 
 ## 4. Fix
 
@@ -75,7 +77,7 @@ GitHub's GraphQL API is blocked in routines, so `gh pr create` and `gh issue` do
 
 What still needs someone to act goes into issues, which stay open until it's done; the rest goes into the night's pull request:
 
-- **Issues** (labeled `nightly`): every **problem** (a regressed metric, a failed or stuck nightly CI job, a nightly build that couldn't be published, a run of this review that couldn't finish), with its numbers, the CI run's link and the commits since the last good night; and every **bug** among the suggestions. A bug is anything the program does that it shouldn't, however small or rare: a crash or panic, memory safety, lost or damaged saves or save states, but also a question or dialog that disappears unanswered, a setting or choice that sticks after the action it belonged to failed, a command that refuses valid input or gives the wrong error, and anything that doesn't do what its docs or the UI say. When in doubt, it is a bug. Give each a short, fixed title that names it, such as `Nightly: the CI run is stuck` or `RetroArch core: save states stop working after a restart onto a Super Game Boy`, and say what you found, where (file and line) and the fix you'd propose.
+- **Issues** (labeled `nightly`): every **problem** (a regressed metric, a failed or stuck nightly CI job that tonight's maintenance didn't repair, a nightly build that couldn't be published, a run of this review that couldn't finish), with its numbers, the CI run's link and the commits since the last good night; and every **bug** among the suggestions. A bug is anything the program does that it shouldn't, however small or rare: a crash or panic, memory safety, lost or damaged saves or save states, but also a question or dialog that disappears unanswered, a setting or choice that sticks after the action it belonged to failed, a command that refuses valid input or gives the wrong error, and anything that doesn't do what its docs or the UI say. When in doubt, it is a bug. Give each a short, fixed title that names it, such as `Nightly: the CI run is stuck` or `RetroArch core: save states stop working after a restart onto a Super Game Boy`, and say what you found, where (file and line) and the fix you'd propose.
 - **The pull request:** everything else you didn't change stays in its Suggestions: code that works as it should but could be clearer, tidying, duplicated code, docs and small improvements. A finding never goes only into the Suggestions because its fix is small, debatable or would change behavior; if it is a bug, it gets an issue, and the Suggestions may point to it.
 
 Before opening an issue, look at the open ones: `gh api 'repos/mschoenm/nubo/issues?state=open&labels=nightly&per_page=100'` (pull requests show up there too; skip those with a `pull_request` field). When one already covers the finding, add tonight's numbers or details as a comment instead of opening another. Open a new one with `gh api repos/mschoenm/nubo/issues -f title="<title>" -F body=@/tmp/issue.md -f 'labels[]=nightly'`.
@@ -96,13 +98,15 @@ Each night, also read the open `nightly` issues against the day's changes: close
 
 ## 7. Merge
 
+This section is about the review's own pull request; the maintenance ones have their own rules in `docs/MAINTENANCE.md`.
+
 The maintainer lets this review merge its own pull request without asking, since it holds only what section 4 allows. Everything else waits for the maintainer: bugs you didn't fix are in the issues, and debatable ideas in the pull request's Suggestions.
 
 Merge tonight's pull request only when all of these are true:
 
 - You opened it tonight, from `claude/nightly-<date>`, and every commit on it is yours.
 - Every check of section 5 passed on its last commit, and the fingerprints matched.
-- It changes none of the files that set the rules for this review: this file, `.claude/`, and the Rules, Style and Pull Requests sections of the root `AGENTS.md`.
+- It changes none of the files that set the rules for this review: this file, `docs/MAINTENANCE.md`, `.claude/`, and the Rules, Style and Pull Requests sections of the root `AGENTS.md`.
 - "CI passed" succeeded on its last commit. Wait for it in the background, for up to 30 minutes: `gh api "repos/mschoenm/nubo/commits/<sha>/check-runs?check_name=CI%20passed" --jq '.check_runs[] | [.status, .conclusion] | @tsv'`.
 - Nobody has commented on it or reviewed it.
 
@@ -112,4 +116,4 @@ When CI fails because of a change of yours, fix it or take that change out, run 
 
 ## Never
 
-Never merge anything but tonight's own pull request as section 7 says, push to `main`, force-push, delete branches, write to the wiki, or close an issue you haven't checked is fixed. End with a short summary of what you reviewed, what you changed, what you reported, and whether the pull request was merged or why it is still open.
+Never merge anything but tonight's own pull requests, as section 7 and `docs/MAINTENANCE.md` say, push to `main`, force-push, delete branches, write to the wiki, or close an issue you haven't checked is fixed. End with a short summary of what you reviewed, what you changed, what you reported, and whether each pull request was merged or why it is still open.
