@@ -71,6 +71,16 @@
   <!-- Newest first. `cargo xtask release-notes` turns the newest one into the notes of the
        GitHub release, and CI checks that it is the version in Cargo.toml. -->
   <releases>
+    <release version="0.14.3" date="2026-12-24">
+      <description>
+        <p>A maintenance update that brings the libraries Nubo is built with up to date. Games play as they did in 0.14.2.</p>
+        <ul>
+          <li>Updated the libraries for downloading box art and checking for updates, reading zip files, noticing changes in your library folders and drawing the app's icons</li>
+          <li>On Linux, Nubo asks for your desktop's font through a newer version of its library</li>
+          <li>Save states made by Nubo 0.4.0 to 0.14.2 still load</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.14.2" date="2026-12-06">
       <description>
         <p>A security update for the library Nubo uses to read web addresses.</p>
