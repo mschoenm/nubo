@@ -23,6 +23,15 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// stalls doesn't hang the tools (and CI) for good.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// How long to wait before each new try of a download that failed for a
+/// reason that may pass, such as a server that is too busy. After the last
+/// one the download fails.
+const RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(2),
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+];
+
 /// Cargo's target folder: `CARGO_TARGET_DIR` when set, otherwise `target/`
 /// in the workspace root. The tools keep their downloads and builds there.
 #[must_use]
@@ -59,30 +68,87 @@ pub fn agent() -> ureq::Agent {
 /// Downloads `url` to `destination` with `agent`. The file is written next
 /// to `destination` with `.part` added to its name and renamed once it is
 /// complete, so a failed download never leaves part of a file at
-/// `destination`.
+/// `destination`. A failure that may pass, such as a server error or a lost
+/// connection, is tried again up to three times, within a minute.
 ///
 /// # Errors
 ///
-/// When the download fails or `destination` can't be written.
+/// When the download keeps failing or `destination` can't be written.
 pub fn download_with(agent: &ureq::Agent, url: &str, destination: &Path) -> Result<(), String> {
-    let response = agent
-        .get(url)
-        .call()
-        .map_err(|error| format!("failed to download {url}: {error}"))?;
+    download_with_retries(agent, url, destination, &RETRY_DELAYS)
+}
+
+/// [`download_with`], with a new try after each of `delays`.
+fn download_with_retries(
+    agent: &ureq::Agent,
+    url: &str,
+    destination: &Path,
+    delays: &[Duration],
+) -> Result<(), String> {
+    for delay in delays {
+        match download_once(agent, url, destination) {
+            Err(failure) if failure.may_pass => {
+                eprintln!("{}; trying again in {delay:?}", failure.message);
+                thread::sleep(*delay);
+            }
+            result => return result.map_err(|failure| failure.message),
+        }
+    }
+    download_once(agent, url, destination).map_err(|failure| failure.message)
+}
+
+/// Why one try of a download failed.
+struct DownloadFailure {
+    message: String,
+    /// Whether a new try may succeed, as after a server error.
+    may_pass: bool,
+}
+
+/// Whether a request that failed with `error` may succeed when it is tried
+/// again: the server had a problem or was too busy, or the connection
+/// failed. A file that doesn't exist stays missing, and a download that used
+/// up [`DOWNLOAD_TIMEOUT`] would only do so again.
+fn may_pass(error: &ureq::Error) -> bool {
+    match error {
+        ureq::Error::StatusCode(status) => matches!(status, 408 | 429 | 500..=599),
+        ureq::Error::Timeout(timeout) => !matches!(timeout, ureq::Timeout::Global),
+        ureq::Error::Io(_) | ureq::Error::ConnectionFailed | ureq::Error::HostNotFound => true,
+        _ => false,
+    }
+}
+
+/// Tries to download `url` to `destination` once.
+fn download_once(
+    agent: &ureq::Agent,
+    url: &str,
+    destination: &Path,
+) -> Result<(), DownloadFailure> {
+    let response = agent.get(url).call().map_err(|error| DownloadFailure {
+        message: format!("failed to download {url}: {error}"),
+        may_pass: may_pass(&error),
+    })?;
     let part = part_file(destination);
     let written = fs::File::create(&part)
-        .map_err(|error| format!("failed to create {}: {error}", part.display()))
+        .map_err(|error| DownloadFailure {
+            message: format!("failed to create {}: {error}", part.display()),
+            may_pass: false,
+        })
         .and_then(|mut file| {
-            io::copy(&mut response.into_body().into_reader(), &mut file)
-                .map_err(|error| format!("failed to download {url}: {error}"))
+            io::copy(&mut response.into_body().into_reader(), &mut file).map_err(|error| {
+                DownloadFailure {
+                    message: format!("failed to download {url}: {error}"),
+                    may_pass: may_pass(&ureq::Error::from(error)),
+                }
+            })
         })
         .and_then(|_| {
-            fs::rename(&part, destination).map_err(|error| {
-                format!(
+            fs::rename(&part, destination).map_err(|error| DownloadFailure {
+                message: format!(
                     "failed to move {} to {}: {error}",
                     part.display(),
                     destination.display()
-                )
+                ),
+                may_pass: false,
             })
         });
     if written.is_err() {
@@ -157,6 +223,77 @@ pub fn has_checksum(path: &Path, expected: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    /// Starts a web server that answers one request with each of `statuses`
+    /// and the body `game`, and gives its address. Its thread returns how
+    /// many requests came.
+    fn serve(statuses: &'static [&str]) -> (String, thread::JoinHandle<usize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/game.gb", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            for status in statuses {
+                let (mut stream, _) = listener.accept().unwrap();
+                let request = BufReader::new(stream.try_clone().unwrap());
+                assert!(
+                    request
+                        .lines()
+                        .any(|line| line.is_ok_and(|line| line.is_empty()))
+                );
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: 4\r\nConnection: close\r\n\r\ngame"
+                )
+                .unwrap();
+            }
+            listener.set_nonblocking(true).unwrap();
+            statuses.len() + listener.incoming().take_while(Result::is_ok).count()
+        });
+        (url, server)
+    }
+
+    /// Downloads from a server that answers with `statuses`, with two new
+    /// tries and no wait, and gives the result, the file and the number of
+    /// requests.
+    fn download_from(
+        name: &str,
+        statuses: &'static [&str],
+    ) -> (Result<(), String>, Option<Vec<u8>>, usize) {
+        let (url, server) = serve(statuses);
+        let agent = ureq::Agent::new_with_config(ureq::Agent::config_builder().proxy(None).build());
+        let destination =
+            env::temp_dir().join(format!("nubo-download-{}-{name}", std::process::id()));
+        let result = download_with_retries(&agent, &url, &destination, &[Duration::ZERO; 2]);
+        let file = fs::read(&destination).ok();
+        let _ = fs::remove_file(&destination);
+        (result, file, server.join().unwrap())
+    }
+
+    #[test]
+    fn a_server_error_is_tried_again() {
+        let (result, file, requests) =
+            download_from("retry", &["503 Service Unavailable", "200 OK"]);
+        assert_eq!(result, Ok(()));
+        assert_eq!(file.as_deref(), Some(&b"game"[..]));
+        assert_eq!(requests, 2);
+    }
+
+    #[test]
+    fn a_server_that_keeps_failing_fails_the_download() {
+        let (result, file, requests) = download_from("failing", &["503 Service Unavailable"; 3]);
+        assert!(result.unwrap_err().contains("503"));
+        assert_eq!(file, None);
+        assert_eq!(requests, 3);
+    }
+
+    #[test]
+    fn a_missing_file_is_not_tried_again() {
+        let (result, file, requests) = download_from("missing", &["404 Not Found"]);
+        assert!(result.unwrap_err().contains("404"));
+        assert_eq!(file, None);
+        assert_eq!(requests, 1);
+    }
 
     #[test]
     fn checksums_are_lowercase_hexadecimal_sha256() {

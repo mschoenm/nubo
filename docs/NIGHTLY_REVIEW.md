@@ -18,7 +18,7 @@ Commands taking longer than a minute or two (builds, `cargo test-roms`, benchmar
 
 ## 2. Find tonight's work
 
-First do the maintenance in `docs/MAINTENANCE.md`: the repair of a failed nightly run (step 5 below says how to find and read tonight's run), then the dependency updates. The review below starts from `origin/main` as it is after that. While the full checks run on a maintenance branch, you may already read tonight's part, but merge the maintenance before you open the review's pull request.
+First do the maintenance in `docs/MAINTENANCE.md`: the repair of a failed nightly run (step 5 below says how to find and read tonight's run), then the dependency updates. The review below starts from `origin/main` as it is after that. While the full checks run on a maintenance branch, you may already read tonight's part, but merge the maintenance before you open the review's pull request, unless it only waits for a job GitHub couldn't run.
 
 1. Read `AGENTS.md` first, especially its Rules and Style, and the `AGENTS.md` in the folders of the code you review (`crates/nubo-core/`, `crates/nubo-frontend/`, `frontends/*/`, `tools/*/`, `xtask/`), which describe it.
 2. Clone the wiki: `git clone --depth 1 https://github.com/mschoenm/nubo.wiki.git /tmp/wiki`. Its `tonight.json` says what to review: `part.files` (the part to read in detail), `changes_since` (the commit the day's changes start after; `null` on the first night and after a night whose commit is no longer in main's history, such as after a force-push) and `changed_files`. Use it if its `date` is today (Amsterdam time, as the nightly CI dates it); an older one means tonight's nightly CI didn't get as far as the wiki (step 5), so go on with step 3.
