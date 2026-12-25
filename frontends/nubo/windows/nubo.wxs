@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   The Windows installer, an MSI built with WiX 7 by `cargo xtask windows`,
-  which passes the version, the names, the folder of files to install, the
-  icon and the banner as defines (-d).
+  which passes the version and the names as defines (-d), and the folders
+  that hold the files to install, the icon and the banner as bind paths
+  (-bindpath).
 
   It installs Nubo for the current user only (no administrator rights), in
   %LOCALAPPDATA%\Programs\Nubo, with a Start menu entry. Windows Installer
