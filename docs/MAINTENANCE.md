@@ -10,7 +10,7 @@ Skip this when tonight's scheduled run passed (a failed Metrics job, wiki push o
 
 1. **Find the cause.** Read the failed jobs' logs and annotations: `gh api 'repos/mschoenm/nubo/actions/runs/<id>/jobs?per_page=100'`, then `gh api repos/mschoenm/nubo/actions/jobs/<job>/logs` and `gh api repos/mschoenm/nubo/check-runs/<job>/annotations`. One night can have several causes.
 2. **Look for earlier work on it:** the open `nightly` issues and open `claude/nightly-fix-*` pull requests. A cause that already had two failed attempts, or whose pull request waits for the maintainer, gets no new attempt: add tonight's run to the issue and go on.
-3. **The cause is outside Nubo** (GitHub had no machine for a job, a download or a mirror failed): change nothing. Run the checks again on `main` ("Run the full checks" below, with `main` as the branch); a run that passes also publishes the night's build. Don't use GitHub's "re-run failed jobs": it would run the wiki push and the start of this review a second time. If the new run fails the same way, open or update an issue.
+3. **The cause is outside Nubo** (GitHub had no machine for a job, a download or a mirror failed): change nothing. Run the checks again on `main` ("Run the full checks" below, with `main` as the branch); a run that passes also publishes the night's build. Don't use GitHub's "re-run failed jobs": it would run the wiki push and the start of this review a second time. If this new run fails the same way, try again as "Check and merge" says, and open or update an issue when the last try fails too.
 4. **The cause is in Nubo:** fix the cause, not the symptom, on `claude/nightly-fix-<date>`. Usual ones:
    - A security advisory: update that crate (`cargo update <crate>`), without the 3-day wait below.
    - The Flatpak SDK's Rust or runtime moved on: raise `rust-version` in the root `Cargo.toml`, or `RUNTIME_VERSION` in `xtask/src/flatpak.rs`, to what the build's error names.
@@ -20,7 +20,7 @@ Skip this when tonight's scheduled run passed (a failed Metrics job, wiki push o
 
 ## 2. Update the dependencies
 
-Skip this while a repair from step 1 is still open, since the checks would fail for its reason, and while an earlier `claude/dependencies-*` pull request is open.
+Skip this while a repair from step 1 is still open, since the checks would fail for its reason, and while an earlier `claude/dependencies-*` pull request waits for the maintainer. One that a night left behind without a comment saying why was cut short: close it with a comment, and start anew.
 
 1. Start `claude/dependencies-<date>` from the newest `origin/main`.
 2. **Crates within their version ranges:** `cargo update`. This also moves the indirect dependencies, which Dependabot's regular updates leave alone.
@@ -74,7 +74,9 @@ The run passes when it has completed and the last command prints nothing. A run 
 gh api -X POST repos/mschoenm/nubo/actions/runs/<id>/rerun-failed-jobs
 ```
 
-The run then passes by the same rule as above, on the same commit. Do this at most twice for one run, and only when the log or annotation of every failed job shows such a cause; a test that fails is never one of them. These tries don't count as failed attempts below. When the job still can't run, close the pull request with a comment naming it, so that the next night starts a new one instead of waiting for the maintainer, and go on. This is for runs on a branch only, never for the scheduled run (step 1 of the repair says why).
+The run then passes by the same rule as above, on the same commit. Do this at most three times: at once, an hour after that try ended, and two hours after the next one, since GitHub can be out of macOS machines for hours. Wait in the background. Do it only when the log or annotation of every failed job shows such a cause; a test that fails is never one of them. These tries don't count as failed attempts below. Don't let the wait hold up the review: do it in between, its merge included. When `main` has changed by the time of a try, merge it into the branch and run the full checks again instead, which counts as that try.
+
+When the job still can't run after the last try, close the pull request with a comment naming it, so that the next night starts a new one instead of waiting for the maintainer, and go on. All this is also how to retry a run you started on `main` for step 1, but never start the scheduled run's jobs again (step 1 says why).
 
 **Squash-merge** (`gh api -X PUT repos/mschoenm/nubo/pulls/<number>/merge -f merge_method=squash -f sha=<sha>`) only when all of these are true:
 
