@@ -26,6 +26,9 @@ const BANNER_HEIGHT: u32 = 58;
 /// The logo on the banner's right, and the room around it.
 const BANNER_LOGO_SIZE: u32 = 44;
 const BANNER_LOGO_MARGIN: u32 = 7;
+/// The bytes before a BMP file's pixels: a 14-byte `BITMAPFILEHEADER` and a
+/// 40-byte `BITMAPINFOHEADER`.
+const BITMAP_HEADERS_SIZE: u32 = 54;
 
 /// What `cargo xtask windows` was asked for. The doc comments on its fields
 /// are the help that `cargo xtask windows --help` prints.
@@ -109,9 +112,20 @@ pub fn build_windows_downloads(options: &Options) -> Result<(PathBuf, PathBuf)> 
 
     run(cargo().args(["build", "--release", "--locked", "--package", EXECUTABLE]))?;
 
-    // The files both downloads hold, in a folder named after the app so the
-    // zip unpacks into one.
     let windows_dir = target_dir().join("windows");
+    stage_files(&windows_dir)?;
+    let bundle_dir = target_dir().join("bundle");
+    fs::create_dir_all(&bundle_dir).map_err(|error| error.to_string())?;
+    let installer = bundle_dir.join(format!("{}.msi", naming.base_name));
+    build_installer(&wix, arch, &naming, &windows_dir, &installer)?;
+    let zip = bundle_dir.join(format!("{}.zip", naming.base_name));
+    build_zip(&windows_dir, &zip)?;
+    Ok((installer, zip))
+}
+
+/// Puts the files both downloads hold, the built app and the licenses, into
+/// `windows_dir`, in a folder named after the app so the zip unpacks into one.
+fn stage_files(windows_dir: &Path) -> Result {
     let staging = windows_dir.join(APP_NAME);
     if staging.exists() {
         fs::remove_dir_all(&staging).map_err(|error| error.to_string())?;
@@ -122,9 +136,19 @@ pub fn build_windows_downloads(options: &Options) -> Result<(PathBuf, PathBuf)> 
         .join(format!("{EXECUTABLE}.exe"));
     fs::copy(&binary, staging.join(format!("{EXECUTABLE}.exe")))
         .map_err(|error| format!("failed to copy {}: {error}", binary.display()))?;
-    licenses::write_license_files(&staging, EXECUTABLE, &licenses::host_target()?)?;
+    licenses::write_license_files(&staging, EXECUTABLE, &licenses::host_target()?)
+}
 
-    // The installer script finds these next to the staged files.
+/// Builds the MSI `installer` for `arch` with `wix` from the files staged in
+/// `windows_dir`, where it also writes the icon and the banner that the
+/// installer script uses.
+fn build_installer(
+    wix: &Path,
+    arch: &str,
+    naming: &Naming,
+    windows_dir: &Path,
+    installer: &Path,
+) -> Result {
     let icon = windows_dir.join(format!("{APP_NAME}.ico"));
     fs::write(&icon, nubo_logo::ico())
         .map_err(|error| format!("failed to write {}: {error}", icon.display()))?;
@@ -132,10 +156,7 @@ pub fn build_windows_downloads(options: &Options) -> Result<(PathBuf, PathBuf)> 
     fs::write(&banner, banner_bitmap())
         .map_err(|error| format!("failed to write {}: {error}", banner.display()))?;
 
-    let bundle_dir = target_dir().join("bundle");
-    fs::create_dir_all(&bundle_dir).map_err(|error| error.to_string())?;
-    let installer = bundle_dir.join(format!("{}.msi", naming.base_name));
-    run(Command::new(&wix)
+    run(Command::new(wix)
         .args(["build", "-nologo", "-arch", arch])
         .arg("-d")
         .arg(format!("Version={}", naming.version))
@@ -144,18 +165,20 @@ pub fn build_windows_downloads(options: &Options) -> Result<(PathBuf, PathBuf)> 
         .arg("-d")
         .arg(format!("VersionText={}", naming.version_text))
         .arg("-bindpath")
-        .arg(&staging)
+        .arg(windows_dir.join(APP_NAME))
         .arg("-bindpath")
-        .arg(&windows_dir)
+        .arg(windows_dir)
         .arg("-pdbtype")
         .arg("none")
         .arg("-out")
-        .arg(&installer)
-        .arg(workspace_root().join(INSTALLER_SCRIPT)))?;
+        .arg(installer)
+        .arg(workspace_root().join(INSTALLER_SCRIPT)))
+}
 
-    let zip = bundle_dir.join(format!("{}.zip", naming.base_name));
+/// Zips the files staged in `windows_dir` into `zip`, replacing an older one.
+fn build_zip(windows_dir: &Path, zip: &Path) -> Result {
     if zip.exists() {
-        fs::remove_file(&zip).map_err(|error| error.to_string())?;
+        fs::remove_file(zip).map_err(|error| error.to_string())?;
     }
     // Windows' own tar (bsdtar) writes zip files; the GNU tar that Git for
     // Windows puts on the path can't, so this names it in full.
@@ -165,13 +188,11 @@ pub fn build_windows_downloads(options: &Options) -> Result<(PathBuf, PathBuf)> 
             .arg("-a")
             .arg("-c")
             .arg("-f")
-            .arg(&zip)
+            .arg(zip)
             .arg("-C")
-            .arg(&windows_dir)
+            .arg(windows_dir)
             .arg(APP_NAME),
-    )?;
-
-    Ok((installer, zip))
+    )
 }
 
 /// The WiX Toolset's command line, `wix` from the path, where `dotnet tool
@@ -208,27 +229,8 @@ fn banner_bitmap() -> Vec<u8> {
     // Each row is padded to a multiple of 4 bytes.
     let row_size = (BANNER_WIDTH * 3).next_multiple_of(4);
     let pixels_size = row_size * BANNER_HEIGHT;
-    let mut bitmap = Vec::with_capacity((54 + pixels_size) as usize);
-    // BITMAPFILEHEADER: "BM", the file's size, reserved, where the pixels are.
-    bitmap.extend_from_slice(b"BM");
-    bitmap.extend_from_slice(&(54 + pixels_size).to_le_bytes());
-    bitmap.extend_from_slice(&0_u32.to_le_bytes());
-    bitmap.extend_from_slice(&54_u32.to_le_bytes());
-    // BITMAPINFOHEADER: its size, width, height (positive: bottom row first),
-    // one plane, 24 bits per pixel, no compression, the pixels' size, 96 DPI
-    // (3780 pixels per meter), no palette.
-    bitmap.extend_from_slice(&40_u32.to_le_bytes());
-    bitmap.extend_from_slice(&BANNER_WIDTH.to_le_bytes());
-    bitmap.extend_from_slice(&BANNER_HEIGHT.to_le_bytes());
-    bitmap.extend_from_slice(&1_u16.to_le_bytes());
-    bitmap.extend_from_slice(&24_u16.to_le_bytes());
-    bitmap.extend_from_slice(&0_u32.to_le_bytes());
-    bitmap.extend_from_slice(&pixels_size.to_le_bytes());
-    for _ in 0..2 {
-        bitmap.extend_from_slice(&3780_u32.to_le_bytes());
-    }
-    bitmap.extend_from_slice(&[0; 8]);
-
+    let mut bitmap = Vec::with_capacity((BITMAP_HEADERS_SIZE + pixels_size) as usize);
+    write_bitmap_headers(&mut bitmap, pixels_size);
     for row in (0..BANNER_HEIGHT).rev() {
         let row_start = bitmap.len();
         for column in 0..BANNER_WIDTH {
@@ -252,6 +254,30 @@ fn banner_bitmap() -> Vec<u8> {
         bitmap.resize(row_start + row_size as usize, 0);
     }
     bitmap
+}
+
+/// Writes the headers of the banner's BMP file, whose pixels take
+/// `pixels_size` bytes.
+fn write_bitmap_headers(bitmap: &mut Vec<u8>, pixels_size: u32) {
+    // BITMAPFILEHEADER: "BM", the file's size, reserved, where the pixels are.
+    bitmap.extend_from_slice(b"BM");
+    bitmap.extend_from_slice(&(BITMAP_HEADERS_SIZE + pixels_size).to_le_bytes());
+    bitmap.extend_from_slice(&0_u32.to_le_bytes());
+    bitmap.extend_from_slice(&BITMAP_HEADERS_SIZE.to_le_bytes());
+    // BITMAPINFOHEADER: its size, width, height (positive: bottom row first),
+    // one plane, 24 bits per pixel, no compression, the pixels' size, 96 DPI
+    // (3780 pixels per meter), no palette.
+    bitmap.extend_from_slice(&40_u32.to_le_bytes());
+    bitmap.extend_from_slice(&BANNER_WIDTH.to_le_bytes());
+    bitmap.extend_from_slice(&BANNER_HEIGHT.to_le_bytes());
+    bitmap.extend_from_slice(&1_u16.to_le_bytes());
+    bitmap.extend_from_slice(&24_u16.to_le_bytes());
+    bitmap.extend_from_slice(&0_u32.to_le_bytes());
+    bitmap.extend_from_slice(&pixels_size.to_le_bytes());
+    for _ in 0..2 {
+        bitmap.extend_from_slice(&3780_u32.to_le_bytes());
+    }
+    bitmap.extend_from_slice(&[0; 8]);
 }
 
 #[cfg(test)]
