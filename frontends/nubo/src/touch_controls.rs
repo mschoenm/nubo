@@ -37,6 +37,9 @@ const REACH: f32 = 22.0;
 const MARGIN: f32 = 16.0;
 /// The least and most the buttons shrink and grow to suit the screen.
 const SCALES: (f32, f32) = (0.75, 1.25);
+/// On a wide screen at least this high, a tablet's, the buttons keep at
+/// least their full size.
+const ROOMY_HEIGHT: f32 = 400.0;
 
 /// The Game Boy buttons, in the order [`HeldKeys`] keeps them.
 const KEYS: [Key; 8] = [
@@ -152,15 +155,17 @@ impl TouchLayout {
 
     /// The buttons beside the picture: the D-pad on the left, and on the
     /// right A and B with Select and Start under them. The buttons are as big
-    /// as the space beside a picture of the full height lets them be.
+    /// as the space beside a picture of the full height lets them be, but on
+    /// a tablet, which has room for a big picture anyway, never small.
     fn wide(area: Rectangle, aspect: f32) -> TouchLayout {
         let faces = group_size(Group::Faces);
         let width = faces.width + 2.0 * MARGIN;
         let height = faces.height + PILL.height + 3.0 * MARGIN;
         let beside = (area.width - area.height * aspect) / 2.0;
+        let smallest = (area.height / ROOMY_HEIGHT).clamp(SCALES.0, 1.0);
         let scale = (beside / width)
             .min(area.height / height)
-            .clamp(SCALES.0, SCALES.1);
+            .clamp(smallest, SCALES.1);
 
         let side = width * scale;
         let top = area.center_y() - height * scale / 2.0;
