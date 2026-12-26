@@ -8,7 +8,7 @@
 use sha2::{Digest, Sha256};
 use std::env;
 use std::fs;
-use std::io;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -22,6 +22,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a whole download may take before it fails, so a connection that
 /// stalls doesn't hang the tools (and CI) for good.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// How many bytes of a download are read and written at a time.
+const COPY_BUFFER_SIZE: usize = 64 * 1024;
 
 /// How long to wait before each new try of a download that failed for a
 /// reason that may pass, such as a server that is too busy. After the last
@@ -134,14 +137,14 @@ fn download_once(
             may_pass: false,
         })
         .and_then(|mut file| {
-            io::copy(&mut response.into_body().into_reader(), &mut file).map_err(|error| {
+            copy_body(response.into_body().into_reader(), &mut file).map_err(|failure| {
                 DownloadFailure {
-                    message: format!("failed to download {url}: {error}"),
-                    may_pass: may_pass(&ureq::Error::from(error)),
+                    message: format!("failed to download {url}: {}", failure.message),
+                    ..failure
                 }
             })
         })
-        .and_then(|_| {
+        .and_then(|()| {
             fs::rename(&part, destination).map_err(|error| DownloadFailure {
                 message: format!(
                     "failed to move {} to {}: {error}",
@@ -155,6 +158,28 @@ fn download_once(
         let _ = fs::remove_file(&part);
     }
     written
+}
+
+/// Copies a response's `body` to `file`. Unlike with [`std::io::copy`], the
+/// failure tells whether reading or writing failed: a lost connection may
+/// pass, a full disk doesn't.
+fn copy_body(body: impl Read, file: &mut impl Write) -> Result<(), DownloadFailure> {
+    let mut body = BufReader::with_capacity(COPY_BUFFER_SIZE, body);
+    loop {
+        let bytes = body.fill_buf().map_err(|error| DownloadFailure {
+            message: error.to_string(),
+            may_pass: may_pass(&ureq::Error::from(error)),
+        })?;
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        file.write_all(bytes).map_err(|error| DownloadFailure {
+            message: error.to_string(),
+            may_pass: false,
+        })?;
+        let length = bytes.len();
+        body.consume(length);
+    }
 }
 
 /// Where a download to `destination` is written until it is complete:
@@ -223,7 +248,7 @@ pub fn has_checksum(path: &Path, expected: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufRead, BufReader, Write};
+    use std::io;
     use std::net::TcpListener;
 
     /// Starts a web server that answers one request with each of `statuses`
@@ -285,6 +310,33 @@ mod tests {
         assert!(result.unwrap_err().contains("503"));
         assert_eq!(file, None);
         assert_eq!(requests, 3);
+    }
+
+    /// A connection that is lost, or a disk that is full, at the first byte.
+    struct Broken(io::ErrorKind);
+
+    impl Read for Broken {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(self.0.into())
+        }
+    }
+
+    impl Write for Broken {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(self.0.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_lost_connection_may_pass_but_a_full_disk_does_not() {
+        let lost = copy_body(Broken(io::ErrorKind::ConnectionReset), &mut Vec::new());
+        assert!(lost.is_err_and(|failure| failure.may_pass));
+        let full = copy_body(&b"game"[..], &mut Broken(io::ErrorKind::StorageFull));
+        assert!(full.is_err_and(|failure| !failure.may_pass));
     }
 
     #[test]
