@@ -529,7 +529,7 @@ fn search_field(search: &str) -> Element<'_, Message> {
             })
             .padding([6, 10])
             .width((bounds.width - CLEAR_WIDTH).clamp(0.0, SEARCH_MAX_WIDTH))
-            .style(theme::search_field);
+            .style(theme::text_field);
         row![input, clear]
             .spacing(4)
             .align_y(Alignment::Center)

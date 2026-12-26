@@ -618,7 +618,7 @@ fn cheats_page(game: &Game, selection: usize) -> Element<'_, Message> {
             .on_input(|code| Message::Game(GameMessage::CheatCodeChanged(code)))
             .on_submit(Message::Game(GameMessage::AddCheat))
             .padding([7, 10])
-            .style(theme::search_field),
+            .style(theme::text_field),
         text(
             "Such as 01FF56D0 (GameShark) or 00A-17B-C49 (Game Genie). For a cheat with \
              several codes, put a space or + between them."
@@ -630,7 +630,7 @@ fn cheats_page(game: &Game, selection: usize) -> Element<'_, Message> {
                 .on_input(|name| Message::Game(GameMessage::CheatNameChanged(name)))
                 .on_submit(Message::Game(GameMessage::AddCheat))
                 .padding([7, 10])
-                .style(theme::search_field),
+                .style(theme::text_field),
             secondary_button(Icon::Plus, "Add", Message::Game(GameMessage::AddCheat)),
         ]
         .spacing(8)

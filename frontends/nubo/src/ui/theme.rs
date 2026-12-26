@@ -58,13 +58,16 @@ pub fn use_desktop_font() {
     }
 }
 
+/// How round the corners of buttons and fields are.
 const CORNER_RADIUS: f32 = 8.0;
 
+/// How round the corners of a [`panel`] are.
 const PANEL_CORNER_RADIUS: f32 = 14.0;
 
 /// The nearly black color around a game's picture.
 const SCREEN_SURROUND: Color = Color::from_rgb8(0x0c, 0x0d, 0x11);
 
+/// The dark theme, made once and cloned for each use.
 static DARK: LazyLock<Theme> = LazyLock::new(|| {
     Theme::custom(
         "Nubo Dark",
@@ -79,6 +82,7 @@ static DARK: LazyLock<Theme> = LazyLock::new(|| {
     )
 });
 
+/// The light theme, made once and cloned for each use.
 static LIGHT: LazyLock<Theme> = LazyLock::new(|| {
     Theme::custom(
         "Nubo Light",
@@ -223,7 +227,9 @@ pub fn keycap(theme: &Theme) -> container::Style {
     }
 }
 
-/// The dark label that appears when hovering an icon button.
+/// The label that appears when hovering an icon button, in the theme's text
+/// and background colors swapped: dark in the light theme, light in the dark
+/// one.
 pub fn tooltip(theme: &Theme) -> container::Style {
     let palette = theme.extended_palette();
 
@@ -236,7 +242,7 @@ pub fn tooltip(theme: &Theme) -> container::Style {
 }
 
 /// A borderless button that only shows a background when hovered, used for
-/// the icons in the top bar.
+/// icons such as those in the top bar.
 pub fn icon_button(theme: &Theme, status: button::Status) -> button::Style {
     let palette = theme.extended_palette();
     let idle = button::Style {
@@ -424,7 +430,7 @@ pub fn card_corner_button(theme: &Theme, status: button::Status) -> button::Styl
     }
 }
 
-/// Fills the picture area of a game card that has no thumbnail yet.
+/// Fills the picture area of a game card or save slot that has no picture.
 pub fn thumbnail_placeholder(theme: &Theme) -> container::Style {
     container::Style {
         background: Some(theme.extended_palette().background.weak.color.into()),
@@ -489,8 +495,8 @@ pub fn notice(theme: &Theme) -> container::Style {
     outlined_box(theme, 12.0)
 }
 
-/// The search field in the top bar.
-pub fn search_field(theme: &Theme, status: text_input::Status) -> text_input::Style {
+/// A text field, such as the library's search or a cheat's code.
+pub fn text_field(theme: &Theme, status: text_input::Status) -> text_input::Style {
     let style = text_input::default(theme, status);
 
     text_input::Style {
@@ -598,8 +604,8 @@ pub fn card_screen(theme: &Theme) -> container::Style {
     }
 }
 
-/// The rounded card that holds a group of settings, a little lighter than
-/// the settings window around it.
+/// The rounded card that holds a group of settings, set off a little from the
+/// settings window around it.
 pub fn settings_card(theme: &Theme) -> container::Style {
     outlined_box(theme, 10.0)
 }
