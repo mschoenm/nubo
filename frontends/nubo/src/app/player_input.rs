@@ -1,11 +1,13 @@
-//! Keys and controller buttons: picking one for an action in the settings,
-//! the app's shortcuts, moving through the menus, and playing. The menus
+//! Keys, controller buttons and the on-screen buttons: picking a key or
+//! button for an action in the settings, the app's shortcuts, moving through
+//! the menus, and playing. The menus
 //! take fixed keys and buttons, whatever the player bound (see
 //! `input::menu_action` and `MenuButtons::action`).
 
 use super::window_events::toggle_fullscreen;
 use super::{App, GameMessage, Message};
 use crate::input::{self, KeyInput};
+use crate::touch_controls::HeldKeys;
 use iced::Task;
 use iced::keyboard::{self, Modifiers, key::Named};
 use nubo_core::{ControllerButton, ControllerState, Key};
@@ -24,6 +26,33 @@ impl App {
             .zip(controllers.each())
             .map(|(&id, state)| self.menu_presses.hide_from(id, state))
             .collect()
+    }
+
+    /// Presses and lets go of Game Boy buttons so that `held` are the ones
+    /// held on the screen. Nothing goes down unless the game runs with its
+    /// on-screen buttons showing.
+    pub(super) fn hold_touch_keys(&mut self, held: HeldKeys) {
+        let held = if self.uses_touch && self.is_running() {
+            held
+        } else {
+            HeldKeys::default()
+        };
+        let before = std::mem::replace(&mut self.touch_keys, held);
+        if let Some(game) = &mut self.game {
+            for (key, pressed) in before.changes_to(held) {
+                if pressed {
+                    game.session.press(key);
+                } else {
+                    game.session.release(key);
+                }
+            }
+        }
+    }
+
+    /// Lets go of the on-screen buttons once the game stops running or they
+    /// no longer show, since they won't hear the fingers lift.
+    pub(super) fn let_go_of_hidden_buttons(&mut self) {
+        self.hold_touch_keys(self.touch_keys);
     }
 
     /// Whether the settings or a dialog cover the game, so shortcuts that
@@ -58,6 +87,9 @@ impl App {
     /// doesn't count as a modifier while the game runs
     /// (`shortcut_modifiers`).
     pub(super) fn handle_key(&mut self, input: &KeyInput) -> Task<Message> {
+        if input.pressed {
+            self.uses_touch = false;
+        }
         let modifiers = self.shortcut_modifiers(input.modifiers);
         if input.pressed && !input.repeat && self.screen_scale.is_none() {
             if let Some((device, action)) = self.capture {
@@ -160,6 +192,9 @@ impl App {
                     .filter(|&button| state.is_pressed(button) != previous.is_pressed(button))
                     .map(|button| (button, state.is_pressed(button)))
                     .collect();
+                if changed.iter().any(|&(_, pressed)| pressed) {
+                    self.uses_touch = false;
+                }
 
                 self.menu_presses.update(
                     &previous_states,

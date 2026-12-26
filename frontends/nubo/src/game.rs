@@ -185,8 +185,13 @@ impl Game {
     /// Shows the bar because the mouse moved to `cursor_y` pixels below the
     /// top of the window.
     pub fn mouse_moved(&mut self, cursor_y: f32) {
-        self.controls_shown_until = Instant::now() + CONTROLS_TIMEOUT;
+        self.show_controls();
         self.cursor_near_bar = cursor_y < CONTROLS_HOVER_HEIGHT;
+    }
+
+    /// Shows the bar in fullscreen for a moment.
+    pub fn show_controls(&mut self) {
+        self.controls_shown_until = Instant::now() + CONTROLS_TIMEOUT;
     }
 }
 

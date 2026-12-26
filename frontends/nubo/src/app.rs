@@ -18,6 +18,7 @@ use crate::menu_presses::MenuPresses;
 use crate::selection;
 use crate::settings::Settings;
 use crate::subscriptions;
+use crate::touch_controls::HeldKeys;
 use crate::ui::theme;
 use crate::ui::toasts::Toasts;
 use crate::views;
@@ -109,8 +110,8 @@ pub struct App {
     /// Whether a file is being dragged over the window.
     file_hovered: bool,
     /// Whether the window fills the screen, or the game fills the page in a
-    /// browser that has no fullscreen (`toggle_fullscreen`). The game's top bar then hides
-    /// until the mouse moves.
+    /// browser that has no fullscreen (`toggle_fullscreen`). The game's top
+    /// bar then hides until the mouse moves or a touch on the picture.
     fullscreen: bool,
     /// Whether the window went fullscreen while a game was open, so it goes
     /// back to a window when the game closes.
@@ -121,6 +122,14 @@ pub struct App {
     /// The window's size, as it last had one.
     window_width: f32,
     window_height: f32,
+    /// How many of the display's own pixels make one of Iced's, such as 3 on
+    /// many phones.
+    pixels_per_unit: f32,
+    /// Whether the player last used a touchscreen rather than a keyboard or
+    /// a controller, so a game shows on-screen buttons.
+    uses_touch: bool,
+    /// The Game Boy buttons held on the screen.
+    touch_keys: HeldKeys,
     /// Whether the window has no size, which is how Windows reports a
     /// minimized window. New frames aren't shown then (the game keeps
     /// running and playing); Iced 0.14 doesn't tell when a window is
@@ -288,6 +297,9 @@ impl App {
             focused: true,
             window_width: 0.0,
             window_height: 0.0,
+            pixels_per_unit: 1.0,
+            uses_touch: false,
+            touch_keys: HeldKeys::default(),
             minimized: false,
             library_selection: None,
             library_scroll: (0.0, 0.0),
@@ -529,6 +541,7 @@ impl App {
         };
 
         self.close_emptied_dialog();
+        self.let_go_of_hidden_buttons();
         self.apply_to_game();
         // The browser's title screen captures share the game's one thread.
         #[cfg(target_arch = "wasm32")]
@@ -564,7 +577,18 @@ impl App {
         }
 
         let mut layers = vec![match &self.game {
-            Some(game) => views::game::view(game, &self.settings, self.fullscreen),
+            Some(game) => views::game::view(
+                game,
+                &self.settings,
+                views::game::Display {
+                    fullscreen: self.fullscreen,
+                    width: self.window_width,
+                    touch: self.uses_touch.then(|| views::game::TouchDisplay {
+                        active: self.is_running(),
+                        pixels_per_unit: self.pixels_per_unit,
+                    }),
+                },
+            ),
             None => views::library::view(
                 &self.library,
                 &self.settings,

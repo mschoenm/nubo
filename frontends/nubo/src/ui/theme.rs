@@ -124,6 +124,27 @@ pub fn accent_text(theme: &Theme) -> text::Style {
     }
 }
 
+/// The colors of an on-screen button for playing with touch.
+pub struct TouchButton {
+    pub background: Color,
+    pub text: Color,
+}
+
+/// An on-screen button: gray, and in the accent color while `held`.
+pub fn touch_button(theme: &Theme, held: bool) -> TouchButton {
+    let palette = theme.extended_palette();
+    let pair = if held {
+        palette.primary.base
+    } else {
+        palette.background.strongest
+    };
+
+    TouchButton {
+        background: pair.color,
+        text: pair.text,
+    }
+}
+
 /// The bar along the top of the window.
 pub fn top_bar(theme: &Theme) -> container::Style {
     container::Style {

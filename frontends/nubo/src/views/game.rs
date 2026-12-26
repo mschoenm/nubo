@@ -10,7 +10,9 @@
 //! menu works like a context menu: a right click on the picture opens it, as
 //! Esc does, and a click on the game outside it or a row that leaves it
 //! behind closes it. The bar's buttons work as usual while it's open. With
-//! `--scale` the window shows the picture alone ([`screen_only`]).
+//! `--scale` the window shows the picture alone ([`screen_only`]). While the
+//! player uses a touchscreen, on-screen buttons sit around the picture
+//! (`ui/touch_pad.rs`).
 
 use crate::app::{GameMessage, Message, SettingsMessage, WindowMessage};
 use crate::game::{Game, PauseMenu};
@@ -18,6 +20,7 @@ use crate::settings::Settings;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::pictures;
 use crate::ui::theme;
+use crate::ui::touch_pad::touch_pad;
 use crate::ui::widgets::{
     bar_button, bar_separator, icon_button, menu_separator, secondary_button, shortcut,
     steady_bar_button, toggle_icon_button, top_bar, truncated_text, whole_step_screen, with_key,
@@ -29,6 +32,7 @@ use iced::widget::{
 use iced::{Alignment, ContentFit, Element, Fill, mouse};
 use nubo_frontend::cheats;
 use nubo_frontend::controls::{Action, Device};
+use nubo_frontend::picture::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use nubo_frontend::save_states::{self, Slot, SlotInfo};
 use nubo_frontend::screenshots;
 
@@ -41,16 +45,44 @@ const SLOT_THUMBNAIL_HEIGHT: f32 = 72.0;
 /// The wider of the Pause button's two labels, which sets its width so the
 /// bar doesn't move when the game pauses or resumes.
 const PAUSE_WIDEST: &str = "Resume";
+/// In a window narrower than this, such as on a phone held upright, the bar
+/// leaves out the volume slider and the Library button's name, so Pause and
+/// the game's name fit.
+const NARROW_BAR_WIDTH: f32 = 480.0;
+
+/// How the window shows a game, besides the player's settings.
+#[derive(Debug, Clone, Copy)]
+pub struct Display {
+    pub fullscreen: bool,
+    /// The window's width.
+    pub width: f32,
+    /// The on-screen buttons, while the player uses a touchscreen.
+    pub touch: Option<TouchDisplay>,
+}
+
+/// How the window shows the on-screen buttons.
+#[derive(Debug, Clone, Copy)]
+pub struct TouchDisplay {
+    /// Whether they press anything, which they do while the game runs.
+    pub active: bool,
+    /// How many of the display's own pixels make one of Iced's.
+    pub pixels_per_unit: f32,
+}
 
 /// The game screen: the Game Boy screen, the fast forward or rewinding
 /// badge, the pause menu when it's open, and the bar, above the picture in a
-/// window and over its top in fullscreen while the mouse moves.
-pub fn view<'a>(game: &'a Game, settings: &'a Settings, fullscreen: bool) -> Element<'a, Message> {
+/// window and over its top in fullscreen while the mouse moves. On a
+/// touchscreen the on-screen buttons sit around the picture.
+pub fn view<'a>(game: &'a Game, settings: &'a Settings, display: Display) -> Element<'a, Message> {
+    let Display {
+        fullscreen, touch, ..
+    } = display;
     let screen = game.session.screen();
+    let pixels_per_unit = touch.map_or(1.0, |touch| touch.pixels_per_unit);
     let picture: Element<'a, Message> =
         match screen.map(|screen| (pictures::handle(screen), screen)) {
             Some((handle, screen)) if settings.integer_scaling => {
-                whole_step_screen(handle, (screen.width(), screen.height()))
+                whole_step_screen(handle, (screen.width(), screen.height()), pixels_per_unit)
             }
             Some((handle, _)) => image(handle)
                 .filter_method(image::FilterMethod::Nearest)
@@ -61,21 +93,38 @@ pub fn view<'a>(game: &'a Game, settings: &'a Settings, fullscreen: bool) -> Ele
             None => space().into(),
         };
 
-    let mut layers: Vec<Element<'a, Message>> = vec![
-        mouse_area(
-            container(picture)
-                .center(Fill)
-                .padding(12)
-                .style(move |theme| theme::screen_area(theme, fullscreen)),
-        )
+    let padding = if touch.is_some() { 4 } else { 12 };
+    let picture = mouse_area(container(picture).center(Fill).padding(padding))
         .on_double_click(Message::Window(WindowMessage::ToggleFullscreen))
         .on_right_press(Message::Game(GameMessage::OpenPauseMenu))
         .interaction(if game.pointer_hidden() {
             mouse::Interaction::Hidden
         } else {
             mouse::Interaction::None
-        })
-        .into(),
+        });
+    let played: Element<'a, Message> = match touch {
+        Some(touch) => {
+            let aspect = screen.map_or(SCREEN_WIDTH as f32 / SCREEN_HEIGHT as f32, |screen| {
+                screen.width() as f32 / screen.height() as f32
+            });
+            touch_pad(
+                picture.into(),
+                aspect,
+                touch.active,
+                |held| Message::Game(GameMessage::TouchKeys(held)),
+                Message::Game(GameMessage::ShowBar),
+            )
+            .into()
+        }
+        None => picture.into(),
+    };
+
+    let mut layers: Vec<Element<'a, Message>> = vec![
+        container(played)
+            .width(Fill)
+            .height(Fill)
+            .style(move |theme| theme::screen_area(theme, fullscreen))
+            .into(),
     ];
 
     // A paused game shows neither badge: it isn't going anywhere, and a
@@ -92,11 +141,15 @@ pub fn view<'a>(game: &'a Game, settings: &'a Settings, fullscreen: bool) -> Ele
     }
 
     if !fullscreen {
-        return column![bar(game, settings, false), Stack::with_children(layers)].into();
+        return column![bar(game, settings, display), Stack::with_children(layers)].into();
     }
 
     if game.controls_visible() {
-        layers.push(container(bar(game, settings, true)).align_top(Fill).into());
+        layers.push(
+            container(bar(game, settings, display))
+                .align_top(Fill)
+                .into(),
+        );
     }
 
     Stack::with_children(layers).into()
@@ -128,8 +181,11 @@ pub fn screen_only(game: Option<&Game>) -> Element<'_, Message> {
 
 /// The bar with the game's name and controls, at the top of the window, or
 /// over the top of the picture in fullscreen. The two buttons a player has
-/// to find, back to the library and Pause, carry their names.
-fn bar<'a>(game: &'a Game, settings: &'a Settings, fullscreen: bool) -> Element<'a, Message> {
+/// to find, back to the library and Pause, carry their names, though in a
+/// narrow window ([`NARROW_BAR_WIDTH`]) only Pause does.
+fn bar<'a>(game: &'a Game, settings: &'a Settings, display: Display) -> Element<'a, Message> {
+    let fullscreen = display.fullscreen;
+    let narrow = display.width < NARROW_BAR_WIDTH;
     let (volume_icon, volume_label) = if settings.shared.muted {
         (Icon::VolumeX, "Unmute")
     } else {
@@ -164,14 +220,16 @@ fn bar<'a>(game: &'a Game, settings: &'a Settings, fullscreen: bool) -> Element<
         )
     };
 
-    top_bar(row![
-        bar_button(
-            Icon::ArrowLeft,
-            "Library",
-            String::from("Back to the library"),
-            false,
-            Message::Game(GameMessage::CloseGame),
-        ),
+    let back = Message::Game(GameMessage::CloseGame);
+    let back_tip = String::from("Back to the library");
+    let library = if narrow {
+        icon_button(Icon::ArrowLeft, back_tip, Some(back))
+    } else {
+        bar_button(Icon::ArrowLeft, "Library", back_tip, false, back)
+    };
+
+    let mut content = row![
+        library,
         space().width(4),
         bar_separator(),
         space().width(4),
@@ -190,23 +248,32 @@ fn bar<'a>(game: &'a Game, settings: &'a Settings, fullscreen: bool) -> Element<
             String::from(volume_label),
             Some(Message::Settings(SettingsMessage::ToggleMute)),
         ),
-        slider(
-            0.0..=1.0_f32,
-            settings.shared.effective_volume(),
-            |volume| Message::Settings(SettingsMessage::VolumeChanged(volume)),
-        )
-        .step(0.01_f32)
-        .on_release(Message::Settings(SettingsMessage::VolumeReleased))
-        .width(VOLUME_SLIDER_WIDTH),
-        space().width(4),
-        icon_button(
-            fullscreen_icon,
-            with_key(fullscreen_label, key(Action::Fullscreen)),
-            Some(Message::Window(WindowMessage::ToggleFullscreen)),
-        ),
-        space().width(6),
-        pause,
-    ])
+    ];
+    if !narrow {
+        content = content
+            .push(
+                slider(
+                    0.0..=1.0_f32,
+                    settings.shared.effective_volume(),
+                    |volume| Message::Settings(SettingsMessage::VolumeChanged(volume)),
+                )
+                .step(0.01_f32)
+                .on_release(Message::Settings(SettingsMessage::VolumeReleased))
+                .width(VOLUME_SLIDER_WIDTH),
+            )
+            .push(space().width(4));
+    }
+
+    top_bar(
+        content
+            .push(icon_button(
+                fullscreen_icon,
+                with_key(fullscreen_label, key(Action::Fullscreen)),
+                Some(Message::Window(WindowMessage::ToggleFullscreen)),
+            ))
+            .push(space().width(6))
+            .push(pause),
+    )
 }
 
 /// The label in the top-right corner while the game runs fast forward.

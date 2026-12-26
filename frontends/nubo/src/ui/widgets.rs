@@ -339,13 +339,18 @@ pub fn divider<'a, Message: 'a>() -> Element<'a, Message> {
 /// A picture of the Game Boy screen, `width` by `height` pixels (the screen
 /// alone or a Super Game Boy's picture with its border), grown by the
 /// largest whole factor that fits in the space it gets, so every Game Boy
-/// pixel is the same number of screen pixels.
+/// pixel is the same number of screen pixels. With `pixels_per_unit`, how
+/// many of the display's own pixels make one of Iced's (1 to not tell them
+/// apart), whole counts the display's own, so a phone's small, sharp screen
+/// has steps such as 2⅓ too.
 pub fn whole_step_screen<'a, Message: 'a>(
     handle: image::Handle,
     (width, height): (u32, u32),
+    pixels_per_unit: f32,
 ) -> Element<'a, Message> {
     responsive(move |available| {
-        let factor = whole_step_factor(available, width, height);
+        let factor =
+            whole_step_factor(available * pixels_per_unit, width, height) / pixels_per_unit;
 
         center(
             image(handle.clone())

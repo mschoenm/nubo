@@ -7,6 +7,7 @@ use crate::dialog::{Dialog, DialogKind};
 use crate::game::{Game, PauseMenu, SgbBorderChoice};
 use crate::rom_picker;
 use crate::settings::Settings;
+use crate::touch_controls::HeldKeys;
 use crate::views;
 use iced::Task;
 use nubo_core::{CartridgeHeader, Emulator, Model, SgbBorder};
@@ -50,6 +51,11 @@ pub enum GameMessage {
     SaveState(Slot),
     LoadState(Slot),
     ToggleFastForward,
+    /// The Game Boy buttons held on the screen changed to these.
+    TouchKeys(HeldKeys),
+    /// Shows the fullscreen bar for a moment, as a moving mouse does, from a
+    /// touch beside the on-screen buttons.
+    ShowBar,
     Screenshot,
     CheatNameChanged(String),
     CheatCodeChanged(String),
@@ -261,6 +267,12 @@ impl App {
             GameMessage::ToggleFastForward => {
                 if let Some(game) = &mut self.game {
                     game.session.toggle_fast_forward();
+                }
+            }
+            GameMessage::TouchKeys(held) => self.hold_touch_keys(held),
+            GameMessage::ShowBar => {
+                if let Some(game) = &mut self.game {
+                    game.show_controls();
                 }
             }
             GameMessage::Screenshot => self.take_screenshot(),
