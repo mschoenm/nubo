@@ -235,6 +235,23 @@ impl TouchLayout {
         )
     }
 
+    /// Every button, those that press two at once last, since they lie
+    /// between the others. The D-pad counts as one.
+    pub fn buttons(&self) -> [Rectangle; 7] {
+        let round = |center, radius: f32| {
+            centered(center, Size::new(2.0 * radius, 2.0 * radius) * self.scale)
+        };
+        [
+            centered(self.pad, group_size(Group::Directions) * self.scale),
+            round(self.a(), FACE_RADIUS),
+            round(self.b(), FACE_RADIUS),
+            centered(self.start(), PILL * self.scale),
+            centered(self.select(), PILL * self.scale),
+            round(self.faces, BOTH_FACES_RADIUS),
+            round(self.pills, BOTH_PILLS_RADIUS),
+        ]
+    }
+
     /// The group of buttons a finger coming down at `position` is on: the
     /// nearest, if one is within [`REACH`].
     pub fn group_at(&self, position: Point) -> Option<Group> {

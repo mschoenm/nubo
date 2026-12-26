@@ -7,7 +7,8 @@
 //!   games ([`palettes`]), the Super Game Boy menu's choices ([`sgb_menu`])
 //!   and the rule that picks the hardware a game starts on ([`model`]);
 //! - neutral building blocks: clocks that work in the browser too ([`time`]),
-//!   opening web pages and folders ([`links`]), whether the window can fill
+//!   opening web pages and folders ([`links`]), vibrating under on-screen
+//!   buttons ([`haptics`]), whether the window can fill
 //!   the screen ([`fullscreen`]), the font the player picked
 //!   for their desktop (`desktop_font`), the looks of the Game Boy's
 //!   own screen ([`lcd`]), whether a newer Nubo is out ([`updates`]),
@@ -59,6 +60,7 @@ pub mod desktop_font;
 pub mod fullscreen;
 #[cfg(feature = "gamepads")]
 pub mod gamepads;
+pub mod haptics;
 pub mod lcd;
 pub mod library;
 pub mod links;

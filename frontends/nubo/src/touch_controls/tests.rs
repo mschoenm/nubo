@@ -158,3 +158,23 @@ fn only_the_keys_that_changed_are_reported() {
     let changes: Vec<_> = before.changes_to(after).collect();
     assert_eq!(changes, [(Key::A, true), (Key::B, false)]);
 }
+
+#[test]
+fn every_button_is_listed_where_a_finger_presses_it() {
+    for (width, height) in AREAS {
+        let layout = layout(width, height);
+        let [_, buttons @ ..] = layout.buttons();
+        let keys: [&[Key]; 6] = [
+            &[Key::A],
+            &[Key::B],
+            &[Key::Start],
+            &[Key::Select],
+            &[Key::A, Key::B],
+            &[Key::Start, Key::Select],
+        ];
+        for (button, keys) in buttons.iter().zip(keys) {
+            assert_eq!(pressed(&layout, button.center()), HeldKeys::of(keys));
+        }
+        assert_eq!(layout.buttons()[0].center(), layout.pad);
+    }
+}
