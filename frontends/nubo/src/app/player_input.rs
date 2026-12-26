@@ -13,6 +13,7 @@ use iced::keyboard::{self, Modifiers, key::Named};
 use nubo_core::{ControllerButton, ControllerState, Key};
 use nubo_frontend::controls::{Action, Device, KeyCode, PadButton};
 use nubo_frontend::gamepads::ControllerEvent;
+use nubo_frontend::haptics;
 use nubo_frontend::save_states::Slot;
 
 impl App {
@@ -29,7 +30,8 @@ impl App {
     }
 
     /// Presses and lets go of Game Boy buttons so that `held` are the ones
-    /// held on the screen. Nothing goes down unless the game runs with its
+    /// held on the screen, vibrating for new ones where the browser can.
+    /// Nothing goes down unless the game runs with its
     /// on-screen buttons showing.
     pub(super) fn hold_touch_keys(&mut self, held: HeldKeys) {
         let held = if self.uses_touch && self.is_running() {
@@ -38,6 +40,9 @@ impl App {
             HeldKeys::default()
         };
         let before = std::mem::replace(&mut self.touch_keys, held);
+        if before.changes_to(held).any(|(_, pressed)| pressed) {
+            haptics::press();
+        }
         if let Some(game) = &mut self.game {
             for (key, pressed) in before.changes_to(held) {
                 if pressed {
@@ -50,9 +55,13 @@ impl App {
     }
 
     /// Lets go of the on-screen buttons once the game stops running or they
-    /// no longer show, since they won't hear the fingers lift.
+    /// no longer show, since they won't hear the fingers lift, and takes away
+    /// what lies over them for an iPhone to vibrate.
     pub(super) fn let_go_of_hidden_buttons(&mut self) {
         self.hold_touch_keys(self.touch_keys);
+        if !(self.uses_touch && self.is_running()) {
+            haptics::cover(&[]);
+        }
     }
 
     /// Whether the settings or a dialog cover the game, so shortcuts that
