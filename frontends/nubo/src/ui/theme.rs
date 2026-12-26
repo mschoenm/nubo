@@ -59,7 +59,11 @@ pub fn use_desktop_font() {
 }
 
 const CORNER_RADIUS: f32 = 8.0;
+
 const PANEL_CORNER_RADIUS: f32 = 14.0;
+
+/// The nearly black color around a game's picture.
+const SCREEN_SURROUND: Color = Color::from_rgb8(0x0c, 0x0d, 0x11);
 
 static DARK: LazyLock<Theme> = LazyLock::new(|| {
     Theme::custom(
@@ -138,7 +142,7 @@ pub fn divider(theme: &Theme) -> container::Style {
 pub fn screen_area(theme: &Theme, fullscreen: bool) -> container::Style {
     let palette = theme.extended_palette();
     let background = if fullscreen || palette.is_dark {
-        Color::from_rgb8(0x0c, 0x0d, 0x11)
+        SCREEN_SURROUND
     } else {
         palette.background.weak.color
     };
@@ -339,18 +343,25 @@ pub fn chip(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style 
     }
 }
 
-/// The frame around the options of a segmented control.
-pub fn segmented_control(theme: &Theme) -> container::Style {
+/// A box that stands out a little from the window around it (lighter in the
+/// dark theme, darker in the light one), with a thin outline and corners of
+/// `radius`.
+fn outlined_box(theme: &Theme, radius: f32) -> container::Style {
     let palette = theme.extended_palette();
 
     container::Style {
         background: Some(palette.background.weakest.color.into()),
         border: Border::default()
-            .rounded(CORNER_RADIUS)
+            .rounded(radius)
             .width(1)
             .color(palette.background.strong.color),
         ..container::Style::default()
     }
+}
+
+/// The frame around the options of a segmented control.
+pub fn segmented_control(theme: &Theme) -> container::Style {
+    outlined_box(theme, CORNER_RADIUS)
 }
 
 /// A game card in the library: raised slightly, with an accent outline
@@ -475,16 +486,7 @@ pub fn pill(theme: &Theme) -> container::Style {
 
 /// A box for messages such as "No games found".
 pub fn notice(theme: &Theme) -> container::Style {
-    let palette = theme.extended_palette();
-
-    container::Style {
-        background: Some(palette.background.weakest.color.into()),
-        border: Border::default()
-            .rounded(12)
-            .width(1)
-            .color(palette.background.strong.color),
-        ..container::Style::default()
-    }
+    outlined_box(theme, 12.0)
 }
 
 /// The search field in the top bar.
@@ -584,7 +586,7 @@ pub fn swatch_frame(theme: &Theme) -> container::Style {
 pub fn card_screen(theme: &Theme) -> container::Style {
     let palette = theme.extended_palette();
     let background = if palette.is_dark {
-        Color::from_rgb8(0x0c, 0x0d, 0x11)
+        SCREEN_SURROUND
     } else {
         Color::from_rgb8(0x2a, 0x2c, 0x36)
     };
@@ -599,16 +601,7 @@ pub fn card_screen(theme: &Theme) -> container::Style {
 /// The rounded card that holds a group of settings, a little lighter than
 /// the settings window around it.
 pub fn settings_card(theme: &Theme) -> container::Style {
-    let palette = theme.extended_palette();
-
-    container::Style {
-        background: Some(palette.background.weakest.color.into()),
-        border: Border::default()
-            .rounded(10)
-            .width(1)
-            .color(palette.background.strong.color),
-        ..container::Style::default()
-    }
+    outlined_box(theme, 10.0)
 }
 
 /// A row of settings that warns about something, such as the running game
