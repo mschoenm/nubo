@@ -312,7 +312,7 @@ impl App {
             Action::PauseMenu => return self.update(GameMessage::TogglePause.into()),
             Action::QuickSave => self.save_state(Slot::Quick),
             Action::QuickLoad => self.load_state(Slot::Quick),
-            Action::Fullscreen => return toggle_fullscreen(),
+            Action::Fullscreen => return toggle_fullscreen(self),
             Action::Screenshot => self.take_screenshot(),
             _ => {}
         }

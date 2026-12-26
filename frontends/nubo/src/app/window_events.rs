@@ -6,6 +6,7 @@ use super::{App, Message, SCREEN_HEIGHT, SCREEN_WIDTH};
 use iced::theme::Mode;
 use iced::{Event, Size, Task, event, mouse, window};
 use nubo_core::{SGB_FRAME_HEIGHT, SGB_FRAME_WIDTH};
+use nubo_frontend::fullscreen;
 use std::path::PathBuf;
 
 /// What happens to the window.
@@ -46,7 +47,7 @@ impl App {
     /// theme, and closing it.
     pub(super) fn update_window(&mut self, message: WindowMessage) -> Task<Message> {
         match message {
-            WindowMessage::ToggleFullscreen => return toggle_fullscreen(),
+            WindowMessage::ToggleFullscreen => return toggle_fullscreen(self),
             WindowMessage::MouseMoved(y) => {
                 // A scene's picture shows the game without the bar a moving
                 // mouse brings up (see `scenes`).
@@ -68,6 +69,9 @@ impl App {
                     self.window_width = size.width;
                     self.window_height = size.height;
                     self.keep_library_selection(old_width);
+                }
+                if !fullscreen::is_available() {
+                    return Task::none();
                 }
                 return window::latest().and_then(window::mode).map(|mode| {
                     WindowMessage::FullscreenChanged(mode == window::Mode::Fullscreen).into()
@@ -170,11 +174,21 @@ pub(super) fn leave_fullscreen_for_game(app: &mut App) -> Task<Message> {
         return Task::none();
     }
     app.fullscreen_for_game = false;
+    if !fullscreen::is_available() {
+        app.fullscreen = false;
+        return Task::none();
+    }
     window::latest().and_then(|id| window::set_mode(id, window::Mode::Windowed))
 }
 
-/// Switches the window between fullscreen and a normal window.
-pub(super) fn toggle_fullscreen() -> Task<Message> {
+/// Switches the window between fullscreen and a normal window. Where the
+/// browser doesn't let a page fill the screen, as on an iPhone, the game
+/// fills the page instead: only the app's own layout changes, and the window
+/// is never asked for its mode or to change it.
+pub(super) fn toggle_fullscreen(app: &App) -> Task<Message> {
+    if !fullscreen::is_available() {
+        return Task::done(WindowMessage::FullscreenChanged(!app.fullscreen).into());
+    }
     window::latest().and_then(|id| {
         window::mode(id).then(move |mode| {
             let mode = if mode == window::Mode::Fullscreen {
