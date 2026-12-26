@@ -1,20 +1,24 @@
 //! Tests for the app's small helpers, for resetting the settings in a
 //! `--fresh` app, which keeps nothing, for shortcuts while the settings
 //! are open or while Ctrl plays a Game Boy button, for dialogs whose
-//! content is gone, for a state that fails to load on another model, and
-//! for the fixed keys and buttons of the menus.
+//! content is gone, for a state that fails to load on another model, for
+//! the fixed keys and buttons of the menus, and for the on-screen buttons.
 
 use super::playing::{PendingStart, ResumeAnswer, UndoPoint};
 use super::settings_window::reset_summary;
-use super::{App, CAPTURE_TIMEOUT, GameMessage, LibraryMessage, Message, SettingsMessage, cycle};
+use super::{
+    App, CAPTURE_TIMEOUT, GameMessage, LibraryMessage, Message, SettingsMessage, WindowMessage,
+    cycle,
+};
 use crate::command_line::Options;
 use crate::dialog::{Dialog, DialogKind, GameMenuPage, ResetChoices};
 use crate::game::PauseMenu;
 use crate::input::KeyInput;
 use crate::settings::Appearance;
+use crate::touch_controls::HeldKeys;
 use crate::views::settings::SettingsTab;
 use iced::keyboard::{self, Modifiers};
-use nubo_core::{ControllerButton, ControllerState, Emulator, Model};
+use nubo_core::{ControllerButton, ControllerState, Emulator, Key, Model};
 use nubo_frontend::controls::{Action, Controls, Device, KeyCode, MenuButtons, PadButton};
 use nubo_frontend::gamepads::{ControllerEvent, Controllers};
 use nubo_frontend::library::{Cache, Library};
@@ -1205,4 +1209,49 @@ fn games_with_the_same_title_are_asked_about_in_turn() {
     let _ = app.update(dismiss.into_message());
     assert!(app.dialog.is_none());
     assert!(app.same_title_waiting.is_empty());
+}
+
+#[test]
+fn a_touch_shows_the_on_screen_buttons_until_a_key_or_controller_button_is_pressed() {
+    let mut app = playing_app();
+    assert!(!app.uses_touch);
+
+    let _ = app.update(WindowMessage::Touched.into());
+    assert!(app.uses_touch);
+    let _ = app.update(key_press(
+        keyboard::Key::Character("z".into()),
+        Some(KeyCode::KeyZ),
+    ));
+    assert!(!app.uses_touch);
+
+    let _ = app.update(WindowMessage::Touched.into());
+    let _ = app.update(pad(&[ControllerButton::South]));
+    assert!(!app.uses_touch);
+}
+
+#[test]
+fn pausing_lets_go_of_the_on_screen_buttons() {
+    let held = HeldKeys::of(&[Key::A, Key::B]);
+    let mut app = playing_app();
+    let _ = app.update(WindowMessage::Touched.into());
+    let _ = app.update(GameMessage::TouchKeys(held).into());
+    assert_eq!(app.touch_keys, held);
+
+    let _ = app.update(GameMessage::TogglePause.into());
+    assert_eq!(app.touch_keys, HeldKeys::default());
+    let _ = app.update(GameMessage::TouchKeys(held).into());
+    assert_eq!(app.touch_keys, HeldKeys::default());
+}
+
+#[test]
+fn hiding_the_on_screen_buttons_lets_go_of_them() {
+    let mut app = playing_app();
+    let _ = app.update(WindowMessage::Touched.into());
+    let _ = app.update(GameMessage::TouchKeys(HeldKeys::of(&[Key::Left])).into());
+
+    let _ = app.update(key_press(
+        keyboard::Key::Character("z".into()),
+        Some(KeyCode::KeyZ),
+    ));
+    assert_eq!(app.touch_keys, HeldKeys::default());
 }

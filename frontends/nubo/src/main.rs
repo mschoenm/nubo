@@ -237,6 +237,7 @@ mod settings;
 mod subscriptions;
 #[cfg(not(target_arch = "wasm32"))]
 mod ticks;
+mod touch_controls;
 mod ui;
 mod version;
 mod views;

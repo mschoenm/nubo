@@ -1,10 +1,11 @@
-//! The window itself: its size and fullscreen mode, the mouse over it,
+//! The window itself: its size and fullscreen mode, the mouse and fingers
+//! over it,
 //! files dragged onto it, the system's light or dark mode, and closing it.
 
 use super::playing::read_rom;
 use super::{App, Message, SCREEN_HEIGHT, SCREEN_WIDTH};
 use iced::theme::Mode;
-use iced::{Event, Size, Task, event, mouse, window};
+use iced::{Event, Size, Task, event, mouse, touch, window};
 use nubo_core::{SGB_FRAME_HEIGHT, SGB_FRAME_WIDTH};
 use std::path::PathBuf;
 
@@ -14,6 +15,8 @@ pub enum WindowMessage {
     ToggleFullscreen,
     /// The mouse moved to this height in the window.
     MouseMoved(f32),
+    /// A finger came down on a touchscreen.
+    Touched,
     /// The window opened with this size.
     Opened(window::Id, Size),
     /// The window changed size, perhaps because it entered or left
@@ -22,6 +25,8 @@ pub enum WindowMessage {
     /// The display's scaling changed for the window, such as when it moved
     /// to another monitor.
     Rescaled(window::Id),
+    /// This many of the display's own pixels make one of Iced's.
+    ScaleFactor(f32),
     FullscreenChanged(bool),
     FileHovered,
     FileHoverLeft,
@@ -55,10 +60,11 @@ impl App {
                     game.mouse_moved(y);
                 }
             }
+            WindowMessage::Touched => self.uses_touch = true,
             WindowMessage::Opened(id, size) => {
                 return Task::batch([
                     self.update_window(WindowMessage::Resized(size)),
-                    self.fit_to_screen(id),
+                    self.update_window(WindowMessage::Rescaled(id)),
                 ]);
             }
             WindowMessage::Resized(size) => {
@@ -73,7 +79,14 @@ impl App {
                     WindowMessage::FullscreenChanged(mode == window::Mode::Fullscreen).into()
                 });
             }
-            WindowMessage::Rescaled(id) => return self.fit_to_screen(id),
+            WindowMessage::Rescaled(id) => {
+                return Task::batch([
+                    self.fit_to_screen(id),
+                    window::scale_factor(id)
+                        .map(|factor| WindowMessage::ScaleFactor(factor).into()),
+                ]);
+            }
+            WindowMessage::ScaleFactor(factor) => self.pixels_per_unit = factor.max(1.0),
             WindowMessage::FullscreenChanged(fullscreen) => {
                 if fullscreen != self.fullscreen {
                     self.fullscreen_for_game = fullscreen && self.game.is_some();
@@ -198,6 +211,7 @@ pub(super) fn message_for(
         Event::Mouse(mouse::Event::CursorMoved { position }) => {
             WindowMessage::MouseMoved(position.y)
         }
+        Event::Touch(touch::Event::FingerPressed { .. }) => WindowMessage::Touched,
         Event::Window(window::Event::Opened { size, .. }) => WindowMessage::Opened(window, size),
         Event::Window(window::Event::Resized(size)) => WindowMessage::Resized(size),
         Event::Window(window::Event::Rescaled(_)) => WindowMessage::Rescaled(window),

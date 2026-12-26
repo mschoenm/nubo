@@ -16,6 +16,19 @@
         overflow: hidden;
         background: #f7f7fa;
       }
+      /* Playing with touch: a finger that slides or stays down must not
+         scroll, zoom, select or bring up a menu. */
+      body {
+        height: 100dvh;
+        overscroll-behavior: none;
+        -webkit-touch-callout: none;
+        -webkit-user-select: none;
+        user-select: none;
+      }
+      canvas {
+        outline: none;
+        touch-action: none;
+      }
       @media (prefers-color-scheme: dark) {
         html,
         body {
@@ -25,6 +38,35 @@
     </style>
   </head>
   <body>
+    <script>
+      // Safari on phones and tablets only starts sound during a touch, and
+      // stops it for a call or another app. A game starts its sound a moment
+      // after the touch that opened it, so every touch, click and key starts
+      // sound that isn't playing.
+      const contexts = new Set();
+      window.AudioContext = class extends AudioContext {
+        constructor(...options) {
+          super(...options);
+          contexts.add(this);
+          this.addEventListener("statechange", () => {
+            if (this.state === "closed") contexts.delete(this);
+          });
+        }
+      };
+      for (const type of ["touchend", "pointerup", "keydown"]) {
+        window.addEventListener(
+          type,
+          () => {
+            for (const context of contexts) {
+              if (context.state !== "running" && context.state !== "closed") {
+                context.resume().catch(() => {});
+              }
+            }
+          },
+          { capture: true },
+        );
+      }
+    </script>
     <script type="module">
       import init from "./nubo.js";
       init();
