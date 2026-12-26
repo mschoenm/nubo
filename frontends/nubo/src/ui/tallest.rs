@@ -1,5 +1,5 @@
 //! A widget that shows one element at the height of the tallest of
-//! several, such as the open page of the settings window at the height
+//! several others, such as the open page of the settings window at the height
 //! of its tallest page, so the window keeps its size from tab to tab.
 
 use iced::advanced::layout::{self, Layout};
@@ -7,7 +7,7 @@ use iced::advanced::widget::{self, Tree, Widget};
 use iced::advanced::{Clipboard, Shell, mouse, overlay, renderer};
 use iced::{Element, Event, Length, Rectangle, Size, Vector};
 
-/// Shows the first of its elements, as tall as the tallest of all of them
+/// Shows the first of its elements, as tall as the tallest of the others
 /// would be with the width it gets, and no taller than the space it has.
 /// The others are only measured: they are never drawn and get no events.
 pub struct Tallest<'a, Message, Theme, Renderer> {
@@ -15,10 +15,10 @@ pub struct Tallest<'a, Message, Theme, Renderer> {
     elements: Vec<Element<'a, Message, Theme, Renderer>>,
 }
 
-/// Shows `shown` as tall as the tallest of it and `measured` (see
-/// [`Tallest`]). `shown` should fill the height it gets, such as a
-/// scrollable whose height is `Fill`, and each of `measured` should shrink
-/// to its content.
+/// Shows `shown` as tall as the tallest of `measured` (see [`Tallest`]).
+/// `shown` isn't measured itself: it should fill the height it gets, such as
+/// a scrollable whose height is `Fill`, and `measured` should hold what it
+/// shows too. Each of `measured` should shrink to its content.
 pub fn tallest<'a, Message, Theme, Renderer>(
     shown: impl Into<Element<'a, Message, Theme, Renderer>>,
     measured: impl IntoIterator<Item = Element<'a, Message, Theme, Renderer>>,
