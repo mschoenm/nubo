@@ -111,7 +111,7 @@ pub struct App {
     file_hovered: bool,
     /// Whether the window fills the screen, or the game fills the page in a
     /// browser that has no fullscreen (`toggle_fullscreen`). The game's top
-    /// bar then hides until the mouse moves or a touch on the picture.
+    /// bar then hides until the mouse moves or a finger touches the picture.
     fullscreen: bool,
     /// Whether the window went fullscreen while a game was open, so it goes
     /// back to a window when the game closes.

@@ -1,6 +1,6 @@
 //! The window itself: its size and fullscreen mode, the mouse and fingers
-//! over it,
-//! files dragged onto it, the system's light or dark mode, and closing it.
+//! over it, files dragged onto it, the system's light or dark mode, and
+//! closing it.
 
 use super::playing::read_rom;
 use super::{App, Message, SCREEN_HEIGHT, SCREEN_WIDTH};
