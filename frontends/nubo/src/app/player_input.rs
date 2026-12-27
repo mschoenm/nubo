@@ -1,8 +1,7 @@
 //! Keys, controller buttons and the on-screen buttons: picking a key or
 //! button for an action in the settings, the app's shortcuts, moving through
-//! the menus, and playing. The menus
-//! take fixed keys and buttons, whatever the player bound (see
-//! `input::menu_action` and `MenuButtons::action`).
+//! the menus, and playing. The menus take fixed keys and buttons, whatever
+//! the player bound (see `input::menu_action` and `MenuButtons::action`).
 
 use super::window_events::toggle_fullscreen;
 use super::{App, GameMessage, Message};

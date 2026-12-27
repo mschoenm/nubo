@@ -1,7 +1,8 @@
 //! The MBC3 memory bank controller, which can also have a real-time clock
 //! (RTC) that keeps counting while the console is off, powered by the
 //! cartridge battery, and the MBC30, an MBC3 for up to 4 MiB of ROM and 64
-//! KiB of RAM (Nubo treats an MBC3 cartridge with more as one, like SameBoy).
+//! KiB of RAM (Nubo takes a cartridge for one when it has more than the 2 MiB
+//! of ROM or 32 KiB of RAM an MBC3 can use, like SameBoy).
 //!
 //! The clock has five registers: seconds, minutes, hours, and a 9-bit day
 //! counter split over DL (its lower 8 bits) and DH (its top bit, plus a halt
@@ -248,8 +249,7 @@ const DAYS_REGISTER_MAX: u16 = 0x1FF;
 /// holding an invalid value counts up to `register_max`, wraps to 0 without
 /// a carry and counts as usual from there. Returns the new value and the
 /// carries into the next register.
-fn count_register(value: u8, ticks: u64, period: u8, register_max: u8) -> (u8, u64) {
-    let mut ticks = ticks;
+fn count_register(value: u8, mut ticks: u64, period: u8, register_max: u8) -> (u8, u64) {
     if value >= period {
         let to_wrap = u64::from(register_max.saturating_sub(value)) + 1;
         if ticks < to_wrap {
@@ -263,14 +263,21 @@ fn count_register(value: u8, ticks: u64, period: u8, register_max: u8) -> (u8, u
     ((ticks % period) as u8, ticks / period)
 }
 
+// What a game writes to 0x4000-0x5FFF to select each clock register.
 const RTC_SECONDS: u8 = 0x08;
 const RTC_MINUTES: u8 = 0x09;
 const RTC_HOURS: u8 = 0x0A;
 /// DL: the lower 8 bits of the day counter.
 const RTC_DAY_LOW: u8 = 0x0B;
-/// DH: bit 0 is bit 8 of the day counter, bit 6 halts the clock and bit 7 is
-/// the day carry flag.
+/// DH: the top bit of the day counter and two flags (the `DAY_HIGH_` bits).
 const RTC_DAY_HIGH: u8 = 0x0C;
+
+/// The bit of DH that is bit 8 of the day counter.
+const DAY_HIGH_DAY_BIT: u8 = 0x01;
+/// The bit of DH that halts the clock.
+const DAY_HIGH_HALT: u8 = 0x40;
+/// The bit of DH that is the day carry flag.
+const DAY_HIGH_CARRY: u8 = 0x80;
 
 /// The time an MBC3 clock follows, in milliseconds: the frontend's wall
 /// clock, or with [`RtcClock::EmulatedTime`] the `elapsed_dots` the emulator
@@ -354,9 +361,9 @@ impl Mbc3CartridgeMapper {
             RTC_HOURS => self.rtc.hours = value & HOURS_REGISTER_MAX,
             RTC_DAY_LOW => self.rtc.days = (self.rtc.days & 0x100) | u16::from(value),
             RTC_DAY_HIGH => {
-                self.rtc.days = (self.rtc.days & 0xFF) | ((u16::from(value) & 0x01) << 8);
-                self.rtc.halted = value & 0x40 != 0;
-                self.rtc.day_carry = value & 0x80 != 0;
+                self.rtc.days = (self.rtc.days & 0xFF) | (u16::from(value & DAY_HIGH_DAY_BIT) << 8);
+                self.rtc.halted = value & DAY_HIGH_HALT != 0;
+                self.rtc.day_carry = value & DAY_HIGH_CARRY != 0;
             }
             _ => {}
         }
@@ -391,12 +398,7 @@ impl Mbc3CartridgeMapper {
         clock: RtcClock,
         now: impl Fn(RtcClock) -> f64,
     ) {
-        let bank = if self.is_mbc30 {
-            self.rom_bank_number
-        } else {
-            self.rom_bank_number & 0x7F
-        };
-        self.rom_bank_number = if bank == 0 { 1 } else { bank };
+        self.rom_bank_number = self.rom_bank_selected_by(self.rom_bank_number);
         self.ram_bank_or_rtc_register &= 0x0F;
         self.rtc = std::mem::take(&mut self.rtc).within_register_widths();
         self.latched_rtc = self.latched_rtc.within_register_widths();
@@ -415,6 +417,15 @@ impl Mbc3CartridgeMapper {
     /// The ROM banks visible at 0x0000-0x3FFF and 0x4000-0x7FFF.
     pub(super) fn rom_banks(&self) -> [u16; 2] {
         [0, u16::from(self.rom_bank_number)]
+    }
+
+    /// The ROM bank that writing `value` to 0x2000-0x3FFF selects. The bank
+    /// number has seven bits (eight on an MBC30), and only after cutting it
+    /// to them does 0 select bank 1, so 0x80 selects bank 1 on an MBC3
+    /// (SameBoy).
+    fn rom_bank_selected_by(&self, value: u8) -> u8 {
+        let bank = if self.is_mbc30 { value } else { value & 0x7F };
+        bank.max(1)
     }
 
     /// The four low bits last written to 0x4000-0x5FFF, which pick a RAM
@@ -456,11 +467,7 @@ impl Mbc3CartridgeMapper {
                 }
             }
             0x2000..=0x3FFF => {
-                // The bank number has seven bits (eight on an MBC30); only
-                // after masking does 0 select bank 1, so writing 0x80 selects
-                // bank 1 on an MBC3 (SameBoy).
-                let bank = if self.is_mbc30 { value } else { value & 0x7F };
-                self.rom_bank_number = if bank == 0 { 1 } else { bank };
+                self.rom_bank_number = self.rom_bank_selected_by(value);
             }
             0x4000..=0x5FFF => self.ram_bank_or_rtc_register = value & 0x0F,
             0x6000..=0x7FFF => {
@@ -531,20 +538,20 @@ struct LatchedRtc {
     hours: u8,
     /// DL: the lower 8 bits of the day counter.
     day_low: u8,
-    /// DH: bit 0 is bit 8 of the day counter, bit 6 the halt flag and bit 7
-    /// the day carry flag.
+    /// DH: the top bit of the day counter, the halt flag and the day carry
+    /// flag (the `DAY_HIGH_` bits).
     day_high: u8,
 }
 
 impl LatchedRtc {
     /// The registers of `rtc` as they are now.
     fn of(rtc: &RtcState) -> Self {
-        let mut day_high = (rtc.days >> 8) as u8 & 0x01;
+        let mut day_high = (rtc.days >> 8) as u8 & DAY_HIGH_DAY_BIT;
         if rtc.halted {
-            day_high |= 0x40;
+            day_high |= DAY_HIGH_HALT;
         }
         if rtc.day_carry {
-            day_high |= 0x80;
+            day_high |= DAY_HIGH_CARRY;
         }
         LatchedRtc {
             seconds: rtc.seconds,
@@ -563,7 +570,7 @@ impl LatchedRtc {
             minutes: self.minutes & MINUTES_REGISTER_MAX,
             hours: self.hours & HOURS_REGISTER_MAX,
             day_low: self.day_low,
-            day_high: self.day_high & 0xC1,
+            day_high: self.day_high & (DAY_HIGH_DAY_BIT | DAY_HIGH_HALT | DAY_HIGH_CARRY),
         }
     }
 
