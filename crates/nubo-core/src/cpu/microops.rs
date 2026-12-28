@@ -221,22 +221,22 @@ impl Cpu {
         !self.address_bus.processor_test_mode() && (0xFE00..=0xFEFF).contains(&address)
     }
 
-    /// Triggers the OAM bug's write corruption if `address` is in OAM.
+    /// Applies the OAM bug's write corruption if `address` can trigger it.
     pub(super) fn check_oam_bug_write(&mut self, address: u16) {
         if self.can_trigger_oam_bug(address) {
             self.address_bus.trigger_oam_bug_write();
         }
     }
 
-    /// Triggers the OAM bug's read corruption if `address` is in OAM.
+    /// Applies the OAM bug's read corruption if `address` can trigger it.
     pub(super) fn check_oam_bug_read(&mut self, address: u16) {
         if self.can_trigger_oam_bug(address) {
             self.address_bus.trigger_oam_bug_read();
         }
     }
 
-    /// Triggers the OAM bug's corruption for an increment and read in the same
-    /// M-cycle if `address` is in OAM.
+    /// Applies the OAM bug's corruption for an increment and read in the same
+    /// M-cycle if `address` can trigger it.
     pub(super) fn check_oam_bug_mixed(&mut self, address: u16) {
         if self.can_trigger_oam_bug(address) {
             self.address_bus.trigger_oam_bug_mixed();
