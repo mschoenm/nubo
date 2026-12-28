@@ -37,13 +37,8 @@ impl Cpu {
         let elapsed_dots = self.address_bus.elapsed_dots() - self.instruction_start_dots;
         let current_machine_cycle = usize::try_from(elapsed_dots / dots_per_machine_cycle)
             .expect("an instruction takes a few M-cycles");
-        let recorded_cycles = self.opcode_bus_activity.len();
-        let cycles_with_no_activity = (current_machine_cycle - 1) - recorded_cycles;
-
-        for _ in 0..cycles_with_no_activity {
-            self.opcode_bus_activity.push(None);
-        }
-
+        self.opcode_bus_activity
+            .resize(current_machine_cycle - 1, None);
         self.opcode_bus_activity.push(Some(bus_activity_entry));
     }
 
