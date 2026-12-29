@@ -5,8 +5,7 @@ use crate::address_bus::AddressBus;
 use crate::address_bus::constants::*;
 use crate::address_bus::effects::empty_cartridge_effects;
 use crate::address_bus::test_utils::build_rom;
-use crate::cpu::{BusActivityEntry, BusActivityKind};
-use crate::cpu::{Cpu, InterruptMasterEnable, RunState};
+use crate::cpu::{BusActivityEntry, BusActivityKind, Cpu, InterruptMasterEnable, RunState};
 use crate::joypad::Key;
 use crate::model::Model;
 use crate::serializable::Serializable;
@@ -905,219 +904,40 @@ fn shifts_memory_location_hl_right() {
 }
 
 #[test]
-fn test_bit_0_of_register_a() {
-    let mut cpu = init_cpu_with_test_instructions(&[0xCB, 0x47]);
-    cpu.registers.a = 0xB5;
-    let clock_cycles = step_counting_clock_cycles(&mut cpu);
-    assert_eq!(cpu.registers.f, 0x20);
-    assert_eq!(clock_cycles, 8);
+fn tests_each_bit_of_register_a() {
+    // From one bit to the next, the opcode goes up by 8.
+    let expected_flags = [0x20, 0xA0, 0x20, 0xA0, 0x20, 0x20, 0xA0, 0x20];
+    for (opcode, flags) in (0x47..=0x7F).step_by(8).zip(expected_flags) {
+        let mut cpu = init_cpu_with_test_instructions(&[0xCB, opcode]);
+        cpu.registers.a = 0xB5;
+        let clock_cycles = step_counting_clock_cycles(&mut cpu);
+        assert_eq!(cpu.registers.f, flags, "opcode CB {opcode:02X}");
+        assert_eq!(clock_cycles, 8, "opcode CB {opcode:02X}");
+    }
 }
 
 #[test]
-fn test_bit_1_of_register_a() {
-    let mut cpu = init_cpu_with_test_instructions(&[0xCB, 0x4F]);
-    cpu.registers.a = 0xB5;
-    let clock_cycles = step_counting_clock_cycles(&mut cpu);
-    assert_eq!(cpu.registers.f, 0xA0);
-    assert_eq!(clock_cycles, 8);
+fn resets_each_bit_of_register_a() {
+    let expected_values = [0xB4, 0xB5, 0xB1, 0xB5, 0xA5, 0x95, 0xB5, 0x35];
+    for (opcode, value) in (0x87..=0xBF).step_by(8).zip(expected_values) {
+        let mut cpu = init_cpu_with_test_instructions(&[0xCB, opcode]);
+        cpu.registers.a = 0xB5;
+        let clock_cycles = step_counting_clock_cycles(&mut cpu);
+        assert_eq!(cpu.registers.a, value, "opcode CB {opcode:02X}");
+        assert_eq!(clock_cycles, 8, "opcode CB {opcode:02X}");
+    }
 }
 
 #[test]
-fn test_bit_2_of_register_a() {
-    let mut cpu = init_cpu_with_test_instructions(&[0xCB, 0x57]);
-    cpu.registers.a = 0xB5;
-    let clock_cycles = step_counting_clock_cycles(&mut cpu);
-    assert_eq!(cpu.registers.f, 0x20);
-    assert_eq!(clock_cycles, 8);
-}
-
-#[test]
-fn test_bit_3_of_register_a() {
-    let mut cpu = init_cpu_with_test_instructions(&[0xCB, 0x5F]);
-    cpu.registers.a = 0xB5;
-    let clock_cycles = step_counting_clock_cycles(&mut cpu);
-    assert_eq!(cpu.registers.f, 0xA0);
-    assert_eq!(clock_cycles, 8);
-}
-
-#[test]
-fn test_bit_4_of_register_a() {
-    let mut cpu = init_cpu_with_test_instructions(&[0xCB, 0x67]);
-    cpu.registers.a = 0xB5;
-    let clock_cycles = step_counting_clock_cycles(&mut cpu);
-    assert_eq!(cpu.registers.f, 0x20);
-    assert_eq!(clock_cycles, 8);
-}
-
-#[test]
-fn test_bit_5_of_register_a() {
-    let mut cpu = init_cpu_with_test_instructions(&[0xCB, 0x6F]);
-    cpu.registers.a = 0xB5;
-    let clock_cycles = step_counting_clock_cycles(&mut cpu);
-    assert_eq!(cpu.registers.f, 0x20);
-    assert_eq!(clock_cycles, 8);
-}
-
-#[test]
-fn test_bit_6_of_register_a() {
-    let mut cpu = init_cpu_with_test_instructions(&[0xCB, 0x77]);
-    cpu.registers.a = 0xB5;
-    let clock_cycles = step_counting_clock_cycles(&mut cpu);
-    assert_eq!(cpu.registers.f, 0xA0);
-    assert_eq!(clock_cycles, 8);
-}
-
-#[test]
-fn test_bit_7_of_register_a() {
-    let mut cpu = init_cpu_with_test_instructions(&[0xCB, 0x7F]);
-    cpu.registers.a = 0xB5;
-    let clock_cycles = step_counting_clock_cycles(&mut cpu);
-    assert_eq!(cpu.registers.f, 0x20);
-    assert_eq!(clock_cycles, 8);
-}
-
-#[test]
-fn reset_bit_0_of_register_a() {
-    let mut cpu = init_cpu_with_test_instructions(&[0xCB, 0x87]);
-    cpu.registers.a = 0xB5;
-    let clock_cycles = step_counting_clock_cycles(&mut cpu);
-    assert_eq!(cpu.registers.a, 0xB4);
-    assert_eq!(clock_cycles, 8);
-}
-
-#[test]
-fn set_bit_0_of_register_a() {
-    let mut cpu = init_cpu_with_test_instructions(&[0xCB, 0xC7]);
-    cpu.registers.a = 0xB5;
-    let clock_cycles = step_counting_clock_cycles(&mut cpu);
-    assert_eq!(cpu.registers.a, 0xB5);
-    assert_eq!(clock_cycles, 8);
-}
-
-#[test]
-fn reset_bit_1_of_register_a() {
-    let mut cpu = init_cpu_with_test_instructions(&[0xCB, 0x8F]);
-    cpu.registers.a = 0xB5;
-    let clock_cycles = step_counting_clock_cycles(&mut cpu);
-    assert_eq!(cpu.registers.a, 0xB5);
-    assert_eq!(clock_cycles, 8);
-}
-
-#[test]
-fn set_bit_1_of_register_a() {
-    let mut cpu = init_cpu_with_test_instructions(&[0xCB, 0xCF]);
-    cpu.registers.a = 0xB5;
-    let clock_cycles = step_counting_clock_cycles(&mut cpu);
-    assert_eq!(cpu.registers.a, 0xB7);
-    assert_eq!(clock_cycles, 8);
-}
-
-#[test]
-fn reset_bit_2_of_register_a() {
-    let mut cpu = init_cpu_with_test_instructions(&[0xCB, 0x97]);
-    cpu.registers.a = 0xB5;
-    let clock_cycles = step_counting_clock_cycles(&mut cpu);
-    assert_eq!(cpu.registers.a, 0xB1);
-    assert_eq!(clock_cycles, 8);
-}
-
-#[test]
-fn set_bit_2_of_register_a() {
-    let mut cpu = init_cpu_with_test_instructions(&[0xCB, 0xD7]);
-    cpu.registers.a = 0xB5;
-    let clock_cycles = step_counting_clock_cycles(&mut cpu);
-    assert_eq!(cpu.registers.a, 0xB5);
-    assert_eq!(clock_cycles, 8);
-}
-
-#[test]
-fn reset_bit_3_of_register_a() {
-    let mut cpu = init_cpu_with_test_instructions(&[0xCB, 0x9F]);
-    cpu.registers.a = 0xB5;
-    let clock_cycles = step_counting_clock_cycles(&mut cpu);
-    assert_eq!(cpu.registers.a, 0xB5);
-    assert_eq!(clock_cycles, 8);
-}
-
-#[test]
-fn set_bit_3_of_register_a() {
-    let mut cpu = init_cpu_with_test_instructions(&[0xCB, 0xDF]);
-    cpu.registers.a = 0xB5;
-    let clock_cycles = step_counting_clock_cycles(&mut cpu);
-    assert_eq!(cpu.registers.a, 0xBD);
-    assert_eq!(clock_cycles, 8);
-}
-
-#[test]
-fn reset_bit_4_of_register_a() {
-    let mut cpu = init_cpu_with_test_instructions(&[0xCB, 0xA7]);
-    cpu.registers.a = 0xB5;
-    let clock_cycles = step_counting_clock_cycles(&mut cpu);
-    assert_eq!(cpu.registers.a, 0xA5);
-    assert_eq!(clock_cycles, 8);
-}
-
-#[test]
-fn set_bit_4_of_register_a() {
-    let mut cpu = init_cpu_with_test_instructions(&[0xCB, 0xE7]);
-    cpu.registers.a = 0xB5;
-    let clock_cycles = step_counting_clock_cycles(&mut cpu);
-    assert_eq!(cpu.registers.a, 0xB5);
-    assert_eq!(clock_cycles, 8);
-}
-
-#[test]
-fn reset_bit_5_of_register_a() {
-    let mut cpu = init_cpu_with_test_instructions(&[0xCB, 0xAF]);
-    cpu.registers.a = 0xB5;
-    let clock_cycles = step_counting_clock_cycles(&mut cpu);
-    assert_eq!(cpu.registers.a, 0x95);
-    assert_eq!(clock_cycles, 8);
-}
-
-#[test]
-fn set_bit_5_of_register_a() {
-    let mut cpu = init_cpu_with_test_instructions(&[0xCB, 0xEF]);
-    cpu.registers.a = 0xB5;
-    let clock_cycles = step_counting_clock_cycles(&mut cpu);
-    assert_eq!(cpu.registers.a, 0xB5);
-    assert_eq!(clock_cycles, 8);
-}
-
-#[test]
-fn reset_bit_6_of_register_a() {
-    let mut cpu = init_cpu_with_test_instructions(&[0xCB, 0xB7]);
-    cpu.registers.a = 0xB5;
-    let clock_cycles = step_counting_clock_cycles(&mut cpu);
-    assert_eq!(cpu.registers.a, 0xB5);
-    assert_eq!(clock_cycles, 8);
-}
-
-#[test]
-fn set_bit_6_of_register_a() {
-    let mut cpu = init_cpu_with_test_instructions(&[0xCB, 0xF7]);
-    cpu.registers.a = 0xB5;
-    let clock_cycles = step_counting_clock_cycles(&mut cpu);
-    assert_eq!(cpu.registers.a, 0xF5);
-    assert_eq!(clock_cycles, 8);
-}
-
-#[test]
-fn reset_bit_7_of_register_a() {
-    let mut cpu = init_cpu_with_test_instructions(&[0xCB, 0xBF]);
-    cpu.registers.a = 0xB5;
-    let clock_cycles = step_counting_clock_cycles(&mut cpu);
-    assert_eq!(cpu.registers.a, 0x35);
-    assert_eq!(clock_cycles, 8);
-}
-
-#[test]
-fn set_bit_7_of_register_a() {
-    let mut cpu = init_cpu_with_test_instructions(&[0xCB, 0xFF]);
-    cpu.registers.a = 0xB5;
-    let clock_cycles = step_counting_clock_cycles(&mut cpu);
-    assert_eq!(cpu.registers.a, 0xB5);
-    assert_eq!(clock_cycles, 8);
+fn sets_each_bit_of_register_a() {
+    let expected_values = [0xB5, 0xB7, 0xB5, 0xBD, 0xB5, 0xB5, 0xF5, 0xB5];
+    for (opcode, value) in (0xC7..=0xFF).step_by(8).zip(expected_values) {
+        let mut cpu = init_cpu_with_test_instructions(&[0xCB, opcode]);
+        cpu.registers.a = 0xB5;
+        let clock_cycles = step_counting_clock_cycles(&mut cpu);
+        assert_eq!(cpu.registers.a, value, "opcode CB {opcode:02X}");
+        assert_eq!(clock_cycles, 8, "opcode CB {opcode:02X}");
+    }
 }
 
 #[test]
@@ -1473,79 +1293,31 @@ fn returns_from_call_then_enables_interrupts() {
     assert_eq!(clock_cycles, 16);
 }
 
-#[test]
-fn runs_vertical_blank_isr() {
-    let mut cpu = init_cpu_with_test_instructions(&[0x00]);
-    cpu.registers.stack_pointer = 0x2112;
-    cpu.ime = InterruptMasterEnable::On;
-    write(&mut cpu, 0xFFFF, 0x1F);
-    write(&mut cpu, 0xFF0F, 0x01);
-    cpu.step();
-    assert_eq!(cpu.registers.stack_pointer, 0x2110);
-    assert_eq!(cpu.ime, InterruptMasterEnable::Off);
-    assert_eq!(cpu.registers.program_counter, 0x41);
-    assert_eq!(cpu.address_bus.interrupt_enable(), 0x1F);
-    assert_eq!(read(&mut cpu, 0xFF0F) & 0x01, 0);
-}
+/// Each interrupt's bit in IE (0xFFFF) and IF (0xFF0F), and the address of its
+/// handler.
+const INTERRUPT_HANDLERS: [(u8, u16); 5] = [
+    (0x01, 0x40), // VBlank
+    (0x02, 0x48), // STAT
+    (0x04, 0x50), // Timer
+    (0x08, 0x58), // Serial
+    (0x10, 0x60), // Joypad
+];
 
 #[test]
-fn runs_lcd_status_isr() {
-    let mut cpu = init_cpu_with_test_instructions(&[0x00]);
-    cpu.registers.stack_pointer = 0x2112;
-    cpu.ime = InterruptMasterEnable::On;
-    write(&mut cpu, 0xFFFF, 0x1F);
-    write(&mut cpu, 0xFF0F, 0x02);
-    cpu.step();
-    assert_eq!(cpu.registers.stack_pointer, 0x2110);
-    assert_eq!(cpu.ime, InterruptMasterEnable::Off);
-    assert_eq!(cpu.registers.program_counter, 0x49);
-    assert_eq!(cpu.address_bus.interrupt_enable(), 0x1F);
-    assert_eq!(read(&mut cpu, 0xFF0F) & 0x02, 0);
-}
-
-#[test]
-fn runs_timer_overflow_isr() {
-    let mut cpu = init_cpu_with_test_instructions(&[0x00]);
-    cpu.registers.stack_pointer = 0x2112;
-    cpu.ime = InterruptMasterEnable::On;
-    write(&mut cpu, 0xFFFF, 0x1F);
-    write(&mut cpu, 0xFF0F, 0x04);
-    cpu.step();
-    assert_eq!(cpu.registers.stack_pointer, 0x2110);
-    assert_eq!(cpu.ime, InterruptMasterEnable::Off);
-    assert_eq!(cpu.registers.program_counter, 0x51);
-    assert_eq!(cpu.address_bus.interrupt_enable(), 0x1F);
-    assert_eq!(read(&mut cpu, 0xFF0F) & 0x04, 0);
-}
-
-#[test]
-fn runs_serial_link_isr() {
-    let mut cpu = init_cpu_with_test_instructions(&[0x00]);
-    cpu.registers.stack_pointer = 0x2112;
-    cpu.ime = InterruptMasterEnable::On;
-    write(&mut cpu, 0xFFFF, 0x1F);
-    write(&mut cpu, 0xFF0F, 0x08);
-    cpu.step();
-    assert_eq!(cpu.registers.stack_pointer, 0x2110);
-    assert_eq!(cpu.ime, InterruptMasterEnable::Off);
-    assert_eq!(cpu.registers.program_counter, 0x59);
-    assert_eq!(cpu.address_bus.interrupt_enable(), 0x1F);
-    assert_eq!(read(&mut cpu, 0xFF0F) & 0x08, 0);
-}
-
-#[test]
-fn runs_joypad_press_isr() {
-    let mut cpu = init_cpu_with_test_instructions(&[0x00]);
-    cpu.registers.stack_pointer = 0x2112;
-    cpu.ime = InterruptMasterEnable::On;
-    write(&mut cpu, 0xFFFF, 0x1F);
-    write(&mut cpu, 0xFF0F, 0x10);
-    cpu.step();
-    assert_eq!(cpu.registers.stack_pointer, 0x2110);
-    assert_eq!(cpu.ime, InterruptMasterEnable::Off);
-    assert_eq!(cpu.registers.program_counter, 0x61);
-    assert_eq!(cpu.address_bus.interrupt_enable(), 0x1F);
-    assert_eq!(read(&mut cpu, 0xFF0F) & 0x10, 0);
+fn runs_the_handler_of_each_interrupt() {
+    for (interrupt, handler) in INTERRUPT_HANDLERS {
+        let mut cpu = init_cpu_with_test_instructions(&[0x00]);
+        cpu.registers.stack_pointer = 0x2112;
+        cpu.ime = InterruptMasterEnable::On;
+        write(&mut cpu, 0xFFFF, 0x1F);
+        write(&mut cpu, 0xFF0F, interrupt);
+        cpu.step();
+        assert_eq!(cpu.registers.stack_pointer, 0x2110);
+        assert_eq!(cpu.ime, InterruptMasterEnable::Off);
+        assert_eq!(cpu.registers.program_counter, handler + 1);
+        assert_eq!(cpu.address_bus.interrupt_enable(), 0x1F);
+        assert_eq!(read(&mut cpu, 0xFF0F) & interrupt, 0);
+    }
 }
 
 #[test]
