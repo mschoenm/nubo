@@ -712,7 +712,7 @@ fn sets_carry_flag() {
 }
 
 #[test]
-fn complement_a_register() {
+fn complements_register_a() {
     let mut cpu = init_cpu_with_test_instructions(&[0x2F]);
     cpu.registers.a = 0x4C;
     let clock_cycles = step_counting_clock_cycles(&mut cpu);
@@ -722,7 +722,7 @@ fn complement_a_register() {
 }
 
 #[test]
-fn complement_c_flag() {
+fn complements_carry_flag() {
     let mut cpu = init_cpu_with_test_instructions(&[0x3F]);
     cpu.registers.f = 0x30;
     let clock_cycles = step_counting_clock_cycles(&mut cpu);
@@ -1129,7 +1129,7 @@ fn jumps_to_address_nn() {
 }
 
 #[test]
-fn avoids_jumping_to_address_nn_if_z_flag_is_reset() {
+fn ignores_jumping_to_address_nn_if_z_flag_is_set() {
     let mut cpu = init_cpu_with_test_instructions(&[0xC2, 0xAA, 0x54]);
     cpu.registers.f = 0x80;
     let clock_cycles = step_counting_clock_cycles(&mut cpu);
@@ -1156,7 +1156,7 @@ fn jumps_to_address_nn_if_c_flag_is_reset() {
 }
 
 #[test]
-fn jumps_to_address_nn_if_c_flag_is_set() {
+fn ignores_jumping_to_address_nn_if_c_flag_is_reset() {
     let mut cpu = init_cpu_with_test_instructions(&[0xDA, 0xAA, 0x54]);
     cpu.registers.f = 0x80;
     let clock_cycles = step_counting_clock_cycles(&mut cpu);
@@ -1226,7 +1226,7 @@ fn jumps_to_current_address_plus_n_if_c_flag_is_reset() {
 }
 
 #[test]
-fn jumps_to_current_address_plus_n_if_c_flag_is_set() {
+fn ignores_jumping_to_current_address_plus_n_if_c_flag_is_reset() {
     let mut cpu = init_cpu_with_test_instructions(&[0x38, 0x05]);
     cpu.registers.f = 0x80;
     let clock_cycles = step_counting_clock_cycles(&mut cpu);
@@ -1247,7 +1247,7 @@ fn calls_address_nn() {
 }
 
 #[test]
-fn calls_address_nn_if_z_flag_is_reset() {
+fn ignores_calling_address_nn_if_z_flag_is_set() {
     let mut cpu = init_cpu_with_test_instructions(&[0xC4, 0x4A, 0x51]);
     cpu.registers.stack_pointer = 0xFFFE;
     cpu.registers.f = 0x80;
@@ -1286,7 +1286,7 @@ fn calls_address_nn_if_c_flag_is_reset() {
 }
 
 #[test]
-fn calls_address_nn_if_c_flag_is_set() {
+fn ignores_calling_address_nn_if_c_flag_is_reset() {
     let mut cpu = init_cpu_with_test_instructions(&[0xDC, 0x4A, 0x51]);
     cpu.registers.stack_pointer = 0x2112;
     cpu.registers.f = 0x80;
@@ -1323,7 +1323,7 @@ fn returns_from_call() {
 }
 
 #[test]
-fn returns_from_call_if_z_flag_is_reset() {
+fn ignores_returning_from_call_if_z_flag_is_set() {
     let mut rom = init_rom_with_test_instructions(&[0xC0]);
     rom[0x2111] = 0xB1;
     rom[0x2110] = 0xDD;
@@ -1365,7 +1365,7 @@ fn returns_from_call_if_c_flag_is_reset() {
 }
 
 #[test]
-fn returns_from_call_if_c_flag_is_set() {
+fn ignores_returning_from_call_if_c_flag_is_reset() {
     let mut rom = init_rom_with_test_instructions(&[0xD8]);
     rom[0x2111] = 0xB1;
     rom[0x2110] = 0xDD;
