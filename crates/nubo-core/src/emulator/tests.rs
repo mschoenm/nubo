@@ -27,6 +27,10 @@ const RAM_SIZE: usize = 0x0149;
 const OLD_LICENSEE: usize = 0x014B;
 const HEADER_CHECKSUM: usize = 0x014D;
 const GLOBAL_CHECKSUM: usize = 0x014E;
+/// Where the header's entry point jumps to.
+const PROGRAM_START: usize = 0x0150;
+/// A program that does nothing, forever: JR -2, a jump to itself.
+const IDLE_PROGRAM: &[u8] = &[0x18, 0xFE];
 
 /// A cartridge header (0x0100-0x014F) for a game with the given CGB flag,
 /// SGB flag, cartridge type and old licensee code. The logo is a made-up
@@ -75,12 +79,31 @@ fn rom(model: Model, header: &[u8], filler: impl Fn(usize) -> u8) -> Vec<u8> {
         .collect()
 }
 
-/// An emulator for `model` with `rom` inserted, run until the boot ROM hands
-/// over to the cartridge.
-fn booted(model: Model, rom: &[u8]) -> Emulator {
+/// A ROM with `header` that runs `program` from `PROGRAM_START`.
+fn rom_with_program(header: &[u8], program: &[u8]) -> Vec<u8> {
+    let mut rom = vec![0; ROM_SIZE];
+    rom[HEADER_START..HEADER_START + header.len()].copy_from_slice(header);
+    rom[PROGRAM_START..PROGRAM_START + program.len()].copy_from_slice(program);
+    rom
+}
+
+/// A DMG game of `cartridge_type` that runs `program`.
+fn cartridge_rom(cartridge_type: u8, program: &[u8]) -> Vec<u8> {
+    rom_with_program(&header(0x00, 0x00, cartridge_type, 0x33), program)
+}
+
+/// A new emulator for `model` with `rom` inserted, before its boot ROM runs.
+fn powered_on(model: Model, rom: &[u8]) -> Emulator {
     let mut emulator = Emulator::new(model);
     emulator.set_sample_rate(48_000);
     emulator.load_rom(rom, empty_cartridge_effects()).unwrap();
+    emulator
+}
+
+/// An emulator for `model` with `rom` inserted, run until the boot ROM hands
+/// over to the cartridge.
+fn booted(model: Model, rom: &[u8]) -> Emulator {
+    let mut emulator = powered_on(model, rom);
     let mut steps = 0;
     while emulator.is_running_boot_rom() {
         emulator.step();
@@ -169,9 +192,6 @@ impl CartridgeEffects for RecordingEffects {
 /// A battery-backed MBC1 game that writes `ram_enable` to the RAM enable
 /// register, then writes 0xA000 over and over with a counter.
 fn ram_writing_rom(ram_enable: u8) -> Vec<u8> {
-    let header = header(0x00, 0x00, CARTRIDGE_TYPE_MBC1_RAM_BATTERY, 0x33);
-    let mut rom = vec![0; ROM_SIZE];
-    rom[HEADER_START..HEADER_START + header.len()].copy_from_slice(&header);
     let program = [
         0x3E, ram_enable, // LD A, ram_enable
         0xEA, 0x00, 0x00, // LD (0x0000), A
@@ -180,8 +200,7 @@ fn ram_writing_rom(ram_enable: u8) -> Vec<u8> {
         0x3C, // INC A
         0x18, 0xFC, // JR loop
     ];
-    rom[0x0150..0x0150 + program.len()].copy_from_slice(&program);
-    rom
+    cartridge_rom(CARTRIDGE_TYPE_MBC1_RAM_BATTERY, &program)
 }
 
 /// Runs `rom` for `buffers` audio buffers after the game's first RAM save,
@@ -226,7 +245,6 @@ fn battery_ram_is_not_saved_when_the_game_cannot_write_it() {
 }
 
 const CARTRIDGE_TYPE_MBC5_RAM_BATTERY: u8 = 0x1B;
-const BUSY_PROGRAM_START: usize = 0x0150;
 /// Where the busy program's loop starts.
 const BUSY_LOOP: u16 = 0x0194;
 /// Steps after the busy program reaches its loop at which the save state is
@@ -238,9 +256,6 @@ const STEPS_INTO_THE_LOOP: usize = 20;
 /// group select, work RAM bank 3, IE, an undocumented CGB register, HRAM,
 /// cartridge RAM, KEY1, an HBlank VRAM DMA and an OAM DMA.
 fn busy_rom() -> Vec<u8> {
-    let header = header(0x80, 0x00, CARTRIDGE_TYPE_MBC5_RAM_BATTERY, 0x33);
-    let mut rom = vec![0; ROM_SIZE];
-    rom[HEADER_START..HEADER_START + header.len()].copy_from_slice(&header);
     #[rustfmt::skip]
     let program = [
         0xF3,                         // DI
@@ -264,7 +279,8 @@ fn busy_rom() -> Vec<u8> {
         0x04,                         // loop: INC B
         0x18, 0xFD,                   // JR loop
     ];
-    rom[BUSY_PROGRAM_START..BUSY_PROGRAM_START + program.len()].copy_from_slice(&program);
+    let header = header(0x80, 0x00, CARTRIDGE_TYPE_MBC5_RAM_BATTERY, 0x33);
+    let rom = rom_with_program(&header, &program);
     assert_eq!(rom[usize::from(BUSY_LOOP)], 0x04);
     rom
 }
@@ -355,9 +371,7 @@ fn a_loaded_state_restores_every_field_of_the_cpu_the_address_bus_the_ppu_and_th
     for _ in 0..STEPS_INTO_THE_LOOP {
         saved.step();
     }
-    let mut loaded = Emulator::new(Model::CgbE);
-    loaded.set_sample_rate(48_000);
-    loaded.load_rom(&rom, empty_cartridge_effects()).unwrap();
+    let mut loaded = powered_on(Model::CgbE, &rom);
     loaded.load_state(&saved.save_state()).unwrap();
 
     let saved_fields = cpu_and_bus_fields(&mut saved);
@@ -400,15 +414,12 @@ const FRAMES: usize = 120;
 /// PPU dots per emulated second.
 const DOTS_PER_SECOND: u64 = 4 * 1024 * 1024;
 
-/// A game for `model` that runs `program` from 0x0150, with a timer
+/// A game for `model` that runs `program`, with a timer
 /// interrupt handler that only returns.
 fn program_rom(model: Model, program: &[u8]) -> Vec<u8> {
     let cgb_flag = if model.is_cgb() { 0x80 } else { 0x00 };
-    let header = header(cgb_flag, 0x00, 0x00, 0x33);
-    let mut rom = vec![0; ROM_SIZE];
-    rom[HEADER_START..HEADER_START + header.len()].copy_from_slice(&header);
+    let mut rom = rom_with_program(&header(cgb_flag, 0x00, 0x00, 0x33), program);
     rom[TIMER_INTERRUPT_HANDLER] = 0xD9; // RETI
-    rom[BUSY_PROGRAM_START..BUSY_PROGRAM_START + program.len()].copy_from_slice(program);
     rom
 }
 
@@ -608,9 +619,7 @@ fn run_frame_goes_on_alike_after_loading_a_save_state() {
         let state = saved.save_state();
         let first = run_frames(&mut saved, FRAMES / 2);
 
-        let mut loaded = Emulator::new(model);
-        loaded.set_sample_rate(48_000);
-        loaded.load_rom(&rom, empty_cartridge_effects()).unwrap();
+        let mut loaded = powered_on(model, &rom);
         loaded.load_state(&state).unwrap();
         let second = run_frames(&mut loaded, FRAMES / 2);
         assert!(first == second, "{name} on {model:?} went on differently");
@@ -747,15 +756,6 @@ const WALL_CLOCK_NOW: f64 = 1_000_000_000_000.0;
 /// Milliseconds in an hour.
 const HOUR: f64 = 3_600_000.0;
 
-/// A DMG game of `cartridge_type` that runs `program` from 0x0150.
-fn cartridge_rom(cartridge_type: u8, program: &[u8]) -> Vec<u8> {
-    let header = header(0x00, 0x00, cartridge_type, 0x33);
-    let mut rom = vec![0; ROM_SIZE];
-    rom[HEADER_START..HEADER_START + header.len()].copy_from_slice(&header);
-    rom[BUSY_PROGRAM_START..BUSY_PROGRAM_START + program.len()].copy_from_slice(program);
-    rom
-}
-
 /// Cartridge effects whose clock follows `clock` and whose wall clock reads
 /// whatever the test sets.
 struct ClockEffects {
@@ -777,7 +777,7 @@ impl CartridgeEffects for ClockEffects {
 /// `clock`, and the wall clock it reads.
 fn clock_game(clock: crate::RtcClock) -> (Emulator, Arc<Mutex<f64>>) {
     let wall_clock = Arc::new(Mutex::new(WALL_CLOCK_NOW));
-    let rom = cartridge_rom(CARTRIDGE_TYPE_MBC3_TIMER_RAM_BATTERY, &[0x18, 0xFE]); // JR -2
+    let rom = cartridge_rom(CARTRIDGE_TYPE_MBC3_TIMER_RAM_BATTERY, IDLE_PROGRAM);
     let mut emulator = Emulator::new(Model::Dmg);
     emulator
         .load_rom(
@@ -1132,7 +1132,7 @@ fn memory_changed_directly_is_kept_in_save_states() {
 /// in reset again.
 #[test]
 fn an_older_super_game_boy_state_past_the_boot_rom_skips_the_intro() {
-    let rom = program_rom(Model::Sgb, &[0x18, 0xFE]);
+    let rom = program_rom(Model::Sgb, IDLE_PROGRAM);
     let emulator = booted(Model::Sgb, &rom);
     assert!(!emulator.address_bus().held_in_reset());
 
@@ -1161,7 +1161,7 @@ fn an_older_super_game_boy_state_past_the_boot_rom_skips_the_intro() {
 #[test]
 fn the_super_game_boy_intro_is_over_before_the_game_runs() {
     for model in [Model::Sgb, Model::Sgb2] {
-        let rom = program_rom(model, &[0x18, 0xFE]);
+        let rom = program_rom(model, IDLE_PROGRAM);
         let mut emulator = booted(model, &rom);
         let gpu = emulator.address_bus_mut().gpu_mut_for_tests();
         assert!(gpu.sgb().unwrap().intro_over(), "{model:?}");
@@ -1170,7 +1170,7 @@ fn the_super_game_boy_intro_is_over_before_the_game_runs() {
 
 #[test]
 fn the_players_super_game_boy_choices_stay_when_a_state_loads() {
-    let rom = program_rom(Model::Sgb, &[0x18, 0xFE]);
+    let rom = program_rom(Model::Sgb, IDLE_PROGRAM);
     let mut emulator = booted(Model::Sgb, &rom);
     assert!(emulator.sgb_player_palette_allowed());
     let state = emulator.save_state();
@@ -1190,7 +1190,7 @@ fn the_players_super_game_boy_choices_stay_when_a_state_loads() {
 
 #[test]
 fn other_models_have_no_super_game_boy_menu() {
-    let rom = program_rom(Model::Dmg, &[0x18, 0xFE]);
+    let rom = program_rom(Model::Dmg, IDLE_PROGRAM);
     let mut emulator = booted(Model::Dmg, &rom);
     emulator.set_sgb_player_palette(Some([0; 4]));
     emulator.set_sgb_border(SgbBorder::Nubo);
@@ -1201,7 +1201,7 @@ fn other_models_have_no_super_game_boy_menu() {
 
 #[test]
 fn the_super_game_boy_sees_the_buttons_the_player_holds() {
-    let rom = program_rom(Model::Sgb, &[0x18, 0xFE]);
+    let rom = program_rom(Model::Sgb, IDLE_PROGRAM);
     let mut emulator = booted(Model::Sgb, &rom);
     let held = |emulator: &Emulator| {
         emulator
@@ -1310,7 +1310,7 @@ fn held_keys_change_in_one_go() {
 
 #[test]
 fn a_super_game_boy_menu_change_shows_on_the_last_frame_at_once() {
-    let rom = program_rom(Model::Sgb, &[0x18, 0xFE]);
+    let rom = program_rom(Model::Sgb, IDLE_PROGRAM);
     let mut emulator = booted(Model::Sgb, &rom);
     // Past the intro, which shows instead of the game.
     let (mut left, mut right) = (Vec::new(), Vec::new());
@@ -1327,7 +1327,7 @@ fn a_super_game_boy_menu_change_shows_on_the_last_frame_at_once() {
 /// new emulator that loads the same state.
 #[test]
 fn a_super_game_boy_state_loaded_into_the_running_emulator_goes_on_like_a_new_one() {
-    let rom = program_rom(Model::Sgb, &[0x18, 0xFE]);
+    let rom = program_rom(Model::Sgb, IDLE_PROGRAM);
     let (mut left, mut right) = (Vec::new(), Vec::new());
     let mut emulator = booted(Model::Sgb, &rom);
     for _ in 0..30 {
