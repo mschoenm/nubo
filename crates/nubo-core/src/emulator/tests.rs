@@ -13,7 +13,9 @@
 //! over.
 
 use crate::address_bus::effects::empty_cartridge_effects;
-use crate::{CartridgeEffects, DOTS_PER_FRAME, Emulator, Key, Model, SgbBorder};
+use crate::{
+    CartridgeEffects, DOTS_PER_FRAME, Emulator, Key, Model, RtcClock, RtcState, SgbBorder,
+};
 use std::sync::{Arc, Mutex};
 
 const ROM_SIZE: usize = 0x8000;
@@ -414,8 +416,8 @@ const FRAMES: usize = 120;
 /// PPU dots per emulated second.
 const DOTS_PER_SECOND: u64 = 4 * 1024 * 1024;
 
-/// A game for `model` that runs `program`, with a timer
-/// interrupt handler that only returns.
+/// A game for `model` that runs `program`, with a timer interrupt handler that
+/// only returns.
 fn program_rom(model: Model, program: &[u8]) -> Vec<u8> {
     let cgb_flag = if model.is_cgb() { 0x80 } else { 0x00 };
     let mut rom = rom_with_program(&header(cgb_flag, 0x00, 0x00, 0x33), program);
@@ -760,7 +762,7 @@ const HOUR: f64 = 3_600_000.0;
 /// Cartridge effects whose clock follows `clock` and whose wall clock reads
 /// whatever the test sets.
 struct ClockEffects {
-    clock: crate::RtcClock,
+    clock: RtcClock,
     wall_clock: Arc<Mutex<f64>>,
 }
 
@@ -769,14 +771,14 @@ impl CartridgeEffects for ClockEffects {
         *self.wall_clock.lock().unwrap()
     }
 
-    fn rtc_clock(&self) -> crate::RtcClock {
+    fn rtc_clock(&self) -> RtcClock {
         self.clock
     }
 }
 
 /// An MBC3 game with a clock, booted on the DMG with its clock following
 /// `clock`, and the wall clock it reads.
-fn clock_game(clock: crate::RtcClock) -> (Emulator, Arc<Mutex<f64>>) {
+fn clock_game(clock: RtcClock) -> (Emulator, Arc<Mutex<f64>>) {
     let wall_clock = Arc::new(Mutex::new(WALL_CLOCK_NOW));
     let rom = cartridge_rom(CARTRIDGE_TYPE_MBC3_TIMER_RAM_BATTERY, IDLE_PROGRAM);
     let mut emulator = Emulator::new(Model::Dmg);
@@ -794,41 +796,41 @@ fn clock_game(clock: crate::RtcClock) -> (Emulator, Arc<Mutex<f64>>) {
 }
 
 /// A clock showing day 3, 10:20:30, last brought up to date at `base`.
-fn ten_twenty_thirty(base: f64) -> crate::RtcState {
-    crate::RtcState {
+fn ten_twenty_thirty(base: f64) -> RtcState {
+    RtcState {
         seconds: 30,
         minutes: 20,
         hours: 10,
         days: 3,
         base_timestamp: base,
-        ..crate::RtcState::default()
+        ..RtcState::default()
     }
 }
 
 /// The time an emulator has run, in milliseconds, as the clock counts it on
 /// emulated time.
 fn emulated_millis(emulator: &Emulator) -> f64 {
-    emulator.address_bus().elapsed_dots() as f64 / 4_194.304
+    emulator.address_bus().elapsed_dots() as f64 * 1000.0 / DOTS_PER_SECOND as f64
 }
 
 #[test]
 fn the_clock_state_reads_back_on_its_own_clock() {
-    let (mut emulator, _) = clock_game(crate::RtcClock::WallClock);
+    let (mut emulator, _) = clock_game(RtcClock::WallClock);
     let state = ten_twenty_thirty(WALL_CLOCK_NOW - HOUR);
-    emulator.set_rtc_state(&state, crate::RtcClock::WallClock);
+    emulator.set_rtc_state(&state, RtcClock::WallClock);
 
-    assert_eq!(emulator.rtc_state(crate::RtcClock::WallClock), Some(state));
+    assert_eq!(emulator.rtc_state(RtcClock::WallClock), Some(state));
 }
 
 #[test]
 fn a_wall_clock_state_set_on_emulated_time_neither_stands_still_nor_jumps() {
-    let (mut emulator, _) = clock_game(crate::RtcClock::EmulatedTime);
+    let (mut emulator, _) = clock_game(RtcClock::EmulatedTime);
     emulator.set_rtc_state(
         &ten_twenty_thirty(WALL_CLOCK_NOW - HOUR),
-        crate::RtcClock::WallClock,
+        RtcClock::WallClock,
     );
 
-    let on_emulated_time = emulator.rtc_state(crate::RtcClock::EmulatedTime).unwrap();
+    let on_emulated_time = emulator.rtc_state(RtcClock::EmulatedTime).unwrap();
     assert_eq!(on_emulated_time.hours, 11, "the hour that passed counts");
     assert_eq!(
         (on_emulated_time.minutes, on_emulated_time.seconds),
@@ -838,7 +840,7 @@ fn a_wall_clock_state_set_on_emulated_time_neither_stands_still_nor_jumps() {
     assert!((0.0..1.0).contains(&behind), "{behind} ms behind");
 
     run_frames(&mut emulator, 120);
-    let two_seconds_later = emulator.rtc_state(crate::RtcClock::WallClock).unwrap();
+    let two_seconds_later = emulator.rtc_state(RtcClock::WallClock).unwrap();
     assert_eq!(
         (
             two_seconds_later.hours,
@@ -855,19 +857,19 @@ fn a_wall_clock_state_set_on_emulated_time_neither_stands_still_nor_jumps() {
 /// the registers' widths before the hour it was away is counted.
 #[test]
 fn a_damaged_wall_clock_state_set_on_emulated_time_is_cut_before_it_counts() {
-    let (mut emulator, _) = clock_game(crate::RtcClock::EmulatedTime);
-    let damaged = crate::RtcState {
+    let (mut emulator, _) = clock_game(RtcClock::EmulatedTime);
+    let damaged = RtcState {
         milliseconds: 0xFFFF,
         seconds: 0xFF,
         minutes: 0xFF,
         hours: 0xFF,
         days: 0xFFFF,
         base_timestamp: WALL_CLOCK_NOW - HOUR,
-        ..crate::RtcState::default()
+        ..RtcState::default()
     };
-    emulator.set_rtc_state(&damaged, crate::RtcClock::WallClock);
+    emulator.set_rtc_state(&damaged, RtcClock::WallClock);
 
-    let clock = emulator.rtc_state(crate::RtcClock::EmulatedTime).unwrap();
+    let clock = emulator.rtc_state(RtcClock::EmulatedTime).unwrap();
     assert_eq!(
         (
             clock.days,
@@ -882,32 +884,29 @@ fn a_damaged_wall_clock_state_set_on_emulated_time_is_cut_before_it_counts() {
 
 #[test]
 fn an_emulated_time_state_set_on_the_wall_clock_neither_stands_still_nor_jumps() {
-    let (mut emulator, wall_clock) = clock_game(crate::RtcClock::WallClock);
+    let (mut emulator, wall_clock) = clock_game(RtcClock::WallClock);
     let start = ten_twenty_thirty(0.0);
-    emulator.set_rtc_state(&start, crate::RtcClock::EmulatedTime);
+    emulator.set_rtc_state(&start, RtcClock::EmulatedTime);
 
-    let on_the_wall_clock = emulator.rtc_state(crate::RtcClock::WallClock).unwrap();
+    let on_the_wall_clock = emulator.rtc_state(RtcClock::WallClock).unwrap();
     assert_eq!(on_the_wall_clock.days, 3, "no decades were counted");
     assert_eq!(on_the_wall_clock.hours, 10);
     assert!((WALL_CLOCK_NOW - on_the_wall_clock.base_timestamp) < 1.0);
 
     *wall_clock.lock().unwrap() += 5_000.0;
-    let back = emulator.rtc_state(crate::RtcClock::EmulatedTime).unwrap();
+    let back = emulator.rtc_state(RtcClock::EmulatedTime).unwrap();
     assert_eq!((back.hours, back.minutes, back.seconds), (10, 20, 35));
 }
 
 #[test]
 fn a_save_state_moves_its_clock_over_to_the_clock_the_loading_emulator_follows() {
-    let (mut saved, _) = clock_game(crate::RtcClock::WallClock);
-    saved.set_rtc_state(
-        &ten_twenty_thirty(WALL_CLOCK_NOW),
-        crate::RtcClock::WallClock,
-    );
+    let (mut saved, _) = clock_game(RtcClock::WallClock);
+    saved.set_rtc_state(&ten_twenty_thirty(WALL_CLOCK_NOW), RtcClock::WallClock);
     let state = saved.save_state();
 
-    let (mut loaded, _) = clock_game(crate::RtcClock::EmulatedTime);
+    let (mut loaded, _) = clock_game(RtcClock::EmulatedTime);
     loaded.load_state(&state).unwrap();
-    let clock = loaded.rtc_state(crate::RtcClock::EmulatedTime).unwrap();
+    let clock = loaded.rtc_state(RtcClock::EmulatedTime).unwrap();
     assert_eq!(
         (clock.days, clock.hours, clock.minutes, clock.seconds),
         (3, 10, 20, 30)
@@ -916,35 +915,32 @@ fn a_save_state_moves_its_clock_over_to_the_clock_the_loading_emulator_follows()
     assert!((0.0..1.0).contains(&behind), "{behind} ms behind");
 
     run_frames(&mut loaded, 60);
-    let a_second_later = loaded.rtc_state(crate::RtcClock::WallClock).unwrap();
+    let a_second_later = loaded.rtc_state(RtcClock::WallClock).unwrap();
     assert_eq!(a_second_later.seconds, 31);
 
-    let (mut back, _) = clock_game(crate::RtcClock::WallClock);
+    let (mut back, _) = clock_game(RtcClock::WallClock);
     back.load_state(&loaded.save_state()).unwrap();
-    let clock = back.rtc_state(crate::RtcClock::WallClock).unwrap();
+    let clock = back.rtc_state(RtcClock::WallClock).unwrap();
     assert_eq!((clock.hours, clock.minutes, clock.seconds), (10, 20, 31));
 }
 
 #[test]
 fn a_save_state_on_the_same_clock_keeps_its_clock_as_it_is() {
-    let (mut saved, _) = clock_game(crate::RtcClock::WallClock);
+    let (mut saved, _) = clock_game(RtcClock::WallClock);
     let state_clock = ten_twenty_thirty(WALL_CLOCK_NOW - HOUR);
-    saved.set_rtc_state(&state_clock, crate::RtcClock::WallClock);
+    saved.set_rtc_state(&state_clock, RtcClock::WallClock);
     let state = saved.save_state();
 
-    let (mut loaded, _) = clock_game(crate::RtcClock::WallClock);
+    let (mut loaded, _) = clock_game(RtcClock::WallClock);
     loaded.load_state(&state).unwrap();
-    assert_eq!(
-        loaded.rtc_state(crate::RtcClock::WallClock),
-        Some(state_clock)
-    );
+    assert_eq!(loaded.rtc_state(RtcClock::WallClock), Some(state_clock));
 }
 
 #[test]
 fn a_game_without_a_clock_has_no_clock_state() {
     let mut emulator = booted(Model::Dmg, &ram_writing_rom(0x0A));
-    emulator.set_rtc_state(&ten_twenty_thirty(0.0), crate::RtcClock::WallClock);
-    assert_eq!(emulator.rtc_state(crate::RtcClock::WallClock), None);
+    emulator.set_rtc_state(&ten_twenty_thirty(0.0), RtcClock::WallClock);
+    assert_eq!(emulator.rtc_state(RtcClock::WallClock), None);
 }
 
 /// A rumble cartridge game that switches the motor on, waits `on` times
@@ -966,18 +962,24 @@ fn rumble_rom(on: u8, off: u8) -> Vec<u8> {
     cartridge_rom(CARTRIDGE_TYPE_MBC5_RUMBLE, &program)
 }
 
+/// A rumble cartridge game that switches the motor on and leaves it on.
+fn always_rumbling_rom() -> Vec<u8> {
+    #[rustfmt::skip]
+    let program = [
+        0x3E, 0x08, 0xEA, 0x00, 0x40, // LD A, 0x08; LD (0x4000), A
+        0x18, 0xFE,                   // JR -2
+    ];
+    cartridge_rom(CARTRIDGE_TYPE_MBC5_RUMBLE, &program)
+}
+
 #[test]
 fn the_rumble_level_is_the_share_of_the_time_the_motor_was_on() {
-    for (on, off, expected) in [(1, 0, 1.0), (2, 2, 0.5), (1, 3, 0.25)] {
-        let off = if off == 0 { 1 } else { off };
-        let rom = if expected == 1.0 {
-            cartridge_rom(
-                CARTRIDGE_TYPE_MBC5_RUMBLE,
-                &[0x3E, 0x08, 0xEA, 0x00, 0x40, 0x18, 0xFE], // motor on; JR -2
-            )
-        } else {
-            rumble_rom(on, off)
-        };
+    let games = [
+        ("always on", always_rumbling_rom(), 1.0),
+        ("on half the time", rumble_rom(2, 2), 0.5),
+        ("on a quarter of the time", rumble_rom(1, 3), 0.25),
+    ];
+    for (name, rom, expected) in games {
         let mut emulator = booted(Model::Dmg, &rom);
         run_frames(&mut emulator, 2);
         emulator.take_rumble_level();
@@ -986,7 +988,7 @@ fn the_rumble_level_is_the_share_of_the_time_the_motor_was_on() {
             let level = emulator.take_rumble_level();
             assert!(
                 (level - expected).abs() < 0.05,
-                "on {on}, off {off}, frame {frame}: {level}, expected {expected}"
+                "{name}, frame {frame}: {level}, expected {expected}"
             );
         }
     }
@@ -1001,11 +1003,7 @@ fn games_without_a_rumble_motor_never_rumble() {
 
 #[test]
 fn the_rumble_level_follows_a_loaded_save_state() {
-    let rom = cartridge_rom(
-        CARTRIDGE_TYPE_MBC5_RUMBLE,
-        &[0x3E, 0x08, 0xEA, 0x00, 0x40, 0x18, 0xFE], // motor on; JR -2
-    );
-    let mut emulator = booted(Model::Dmg, &rom);
+    let mut emulator = booted(Model::Dmg, &always_rumbling_rom());
     let before_the_motor = emulator.save_state();
     run_frames(&mut emulator, 2);
     let with_the_motor_on = emulator.save_state();
@@ -1059,7 +1057,7 @@ fn without_the_clock_source(mut state: Vec<u8>) -> Vec<u8> {
 
 #[test]
 fn a_state_from_before_the_clock_source_was_stored_loads_its_clock_as_it_is() {
-    for clock in [crate::RtcClock::WallClock, crate::RtcClock::EmulatedTime] {
+    for clock in [RtcClock::WallClock, RtcClock::EmulatedTime] {
         let (mut saved, _) = clock_game(clock);
         let state_clock = ten_twenty_thirty(1_000.0);
         saved.set_rtc_state(&state_clock, clock);
