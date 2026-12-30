@@ -13,7 +13,9 @@
 //! over.
 
 use crate::address_bus::effects::empty_cartridge_effects;
-use crate::{CartridgeEffects, DOTS_PER_FRAME, Emulator, Key, Model, SgbBorder};
+use crate::{
+    CartridgeEffects, DOTS_PER_FRAME, Emulator, Key, Model, RtcClock, RtcState, SgbBorder,
+};
 use std::sync::{Arc, Mutex};
 
 const ROM_SIZE: usize = 0x8000;
@@ -27,6 +29,10 @@ const RAM_SIZE: usize = 0x0149;
 const OLD_LICENSEE: usize = 0x014B;
 const HEADER_CHECKSUM: usize = 0x014D;
 const GLOBAL_CHECKSUM: usize = 0x014E;
+/// Where the header's entry point jumps to.
+const PROGRAM_START: usize = 0x0150;
+/// A program that does nothing, forever: JR -2, a jump to itself.
+const IDLE_PROGRAM: &[u8] = &[0x18, 0xFE];
 
 /// A cartridge header (0x0100-0x014F) for a game with the given CGB flag,
 /// SGB flag, cartridge type and old licensee code. The logo is a made-up
@@ -75,12 +81,31 @@ fn rom(model: Model, header: &[u8], filler: impl Fn(usize) -> u8) -> Vec<u8> {
         .collect()
 }
 
-/// An emulator for `model` with `rom` inserted, run until the boot ROM hands
-/// over to the cartridge.
-fn booted(model: Model, rom: &[u8]) -> Emulator {
+/// A ROM with `header` that runs `program` from `PROGRAM_START`.
+fn rom_with_program(header: &[u8], program: &[u8]) -> Vec<u8> {
+    let mut rom = vec![0; ROM_SIZE];
+    rom[HEADER_START..HEADER_START + header.len()].copy_from_slice(header);
+    rom[PROGRAM_START..PROGRAM_START + program.len()].copy_from_slice(program);
+    rom
+}
+
+/// A DMG game of `cartridge_type` that runs `program`.
+fn cartridge_rom(cartridge_type: u8, program: &[u8]) -> Vec<u8> {
+    rom_with_program(&header(0x00, 0x00, cartridge_type, 0x33), program)
+}
+
+/// A new emulator for `model` with `rom` inserted, before its boot ROM runs.
+fn powered_on(model: Model, rom: &[u8]) -> Emulator {
     let mut emulator = Emulator::new(model);
     emulator.set_sample_rate(48_000);
     emulator.load_rom(rom, empty_cartridge_effects()).unwrap();
+    emulator
+}
+
+/// An emulator for `model` with `rom` inserted, run until the boot ROM hands
+/// over to the cartridge.
+fn booted(model: Model, rom: &[u8]) -> Emulator {
+    let mut emulator = powered_on(model, rom);
     let mut steps = 0;
     while emulator.is_running_boot_rom() {
         emulator.step();
@@ -169,9 +194,6 @@ impl CartridgeEffects for RecordingEffects {
 /// A battery-backed MBC1 game that writes `ram_enable` to the RAM enable
 /// register, then writes 0xA000 over and over with a counter.
 fn ram_writing_rom(ram_enable: u8) -> Vec<u8> {
-    let header = header(0x00, 0x00, CARTRIDGE_TYPE_MBC1_RAM_BATTERY, 0x33);
-    let mut rom = vec![0; ROM_SIZE];
-    rom[HEADER_START..HEADER_START + header.len()].copy_from_slice(&header);
     let program = [
         0x3E, ram_enable, // LD A, ram_enable
         0xEA, 0x00, 0x00, // LD (0x0000), A
@@ -180,8 +202,7 @@ fn ram_writing_rom(ram_enable: u8) -> Vec<u8> {
         0x3C, // INC A
         0x18, 0xFC, // JR loop
     ];
-    rom[0x0150..0x0150 + program.len()].copy_from_slice(&program);
-    rom
+    cartridge_rom(CARTRIDGE_TYPE_MBC1_RAM_BATTERY, &program)
 }
 
 /// Runs `rom` for `buffers` audio buffers after the game's first RAM save,
@@ -226,7 +247,6 @@ fn battery_ram_is_not_saved_when_the_game_cannot_write_it() {
 }
 
 const CARTRIDGE_TYPE_MBC5_RAM_BATTERY: u8 = 0x1B;
-const BUSY_PROGRAM_START: usize = 0x0150;
 /// Where the busy program's loop starts.
 const BUSY_LOOP: u16 = 0x0194;
 /// Steps after the busy program reaches its loop at which the save state is
@@ -238,9 +258,6 @@ const STEPS_INTO_THE_LOOP: usize = 20;
 /// group select, work RAM bank 3, IE, an undocumented CGB register, HRAM,
 /// cartridge RAM, KEY1, an HBlank VRAM DMA and an OAM DMA.
 fn busy_rom() -> Vec<u8> {
-    let header = header(0x80, 0x00, CARTRIDGE_TYPE_MBC5_RAM_BATTERY, 0x33);
-    let mut rom = vec![0; ROM_SIZE];
-    rom[HEADER_START..HEADER_START + header.len()].copy_from_slice(&header);
     #[rustfmt::skip]
     let program = [
         0xF3,                         // DI
@@ -264,7 +281,8 @@ fn busy_rom() -> Vec<u8> {
         0x04,                         // loop: INC B
         0x18, 0xFD,                   // JR loop
     ];
-    rom[BUSY_PROGRAM_START..BUSY_PROGRAM_START + program.len()].copy_from_slice(&program);
+    let header = header(0x80, 0x00, CARTRIDGE_TYPE_MBC5_RAM_BATTERY, 0x33);
+    let rom = rom_with_program(&header, &program);
     assert_eq!(rom[usize::from(BUSY_LOOP)], 0x04);
     rom
 }
@@ -355,9 +373,7 @@ fn a_loaded_state_restores_every_field_of_the_cpu_the_address_bus_the_ppu_and_th
     for _ in 0..STEPS_INTO_THE_LOOP {
         saved.step();
     }
-    let mut loaded = Emulator::new(Model::CgbE);
-    loaded.set_sample_rate(48_000);
-    loaded.load_rom(&rom, empty_cartridge_effects()).unwrap();
+    let mut loaded = powered_on(Model::CgbE, &rom);
     loaded.load_state(&saved.save_state()).unwrap();
 
     let saved_fields = cpu_and_bus_fields(&mut saved);
@@ -400,15 +416,12 @@ const FRAMES: usize = 120;
 /// PPU dots per emulated second.
 const DOTS_PER_SECOND: u64 = 4 * 1024 * 1024;
 
-/// A game for `model` that runs `program` from 0x0150, with a timer
-/// interrupt handler that only returns.
+/// A game for `model` that runs `program`, with a timer interrupt handler that
+/// only returns.
 fn program_rom(model: Model, program: &[u8]) -> Vec<u8> {
     let cgb_flag = if model.is_cgb() { 0x80 } else { 0x00 };
-    let header = header(cgb_flag, 0x00, 0x00, 0x33);
-    let mut rom = vec![0; ROM_SIZE];
-    rom[HEADER_START..HEADER_START + header.len()].copy_from_slice(&header);
+    let mut rom = rom_with_program(&header(cgb_flag, 0x00, 0x00, 0x33), program);
     rom[TIMER_INTERRUPT_HANDLER] = 0xD9; // RETI
-    rom[BUSY_PROGRAM_START..BUSY_PROGRAM_START + program.len()].copy_from_slice(program);
     rom
 }
 
@@ -608,9 +621,7 @@ fn run_frame_goes_on_alike_after_loading_a_save_state() {
         let state = saved.save_state();
         let first = run_frames(&mut saved, FRAMES / 2);
 
-        let mut loaded = Emulator::new(model);
-        loaded.set_sample_rate(48_000);
-        loaded.load_rom(&rom, empty_cartridge_effects()).unwrap();
+        let mut loaded = powered_on(model, &rom);
         loaded.load_state(&state).unwrap();
         let second = run_frames(&mut loaded, FRAMES / 2);
         assert!(first == second, "{name} on {model:?} went on differently");
@@ -619,71 +630,72 @@ fn run_frame_goes_on_alike_after_loading_a_save_state() {
 
 #[test]
 fn a_save_state_with_an_impossible_time_since_power_on_does_not_load() {
-    assert_state_with_field_does_not_load(&[b"\x0celapsed_dots"], &u64::MAX.to_le_bytes());
+    assert_state_with_field_does_not_load(&["elapsed_dots"], &u64::MAX.to_le_bytes());
 }
 
 #[test]
 fn a_save_state_with_an_impossible_ppu_dot_debt_does_not_load() {
     for debt in [i16::MIN, -2, 3, i16::MAX] {
-        assert_state_with_field_does_not_load(&[b"\x0cppu_dot_debt"], &debt.to_le_bytes());
+        assert_state_with_field_does_not_load(&["ppu_dot_debt"], &debt.to_le_bytes());
     }
 }
 
 #[test]
 fn a_save_state_with_memory_cut_off_outside_stop_mode_does_not_load() {
-    for name in [b"\x03oam".as_slice(), b"\x04vram", b"\x08palettes"] {
-        assert_state_with_field_does_not_load(&[b"\x03ppu", b"\x0bstop_blocks", name], &[1]);
+    for name in ["oam", "vram", "palettes"] {
+        assert_state_with_field_does_not_load(&["ppu", "stop_blocks", name], &[1]);
     }
 }
 
 #[test]
 fn a_save_state_with_an_impossible_oam_dma_does_not_load() {
     for offset in [161, u8::MAX] {
-        assert_state_with_field_does_not_load(&[b"\x07oam_dma", b"\x06offset"], &[offset]);
+        assert_state_with_field_does_not_load(&["oam_dma", "offset"], &[offset]);
     }
     assert_state_with_field_does_not_load(
-        &[b"\x07oam_dma", b"\x0esource_address"],
+        &["oam_dma", "source_address"],
         &0xFFFF_u16.to_le_bytes(),
     );
-    assert_state_with_field_does_not_load(&[b"\x07oam_dma", b"\x0bstart_delay"], &[3]);
+    assert_state_with_field_does_not_load(&["oam_dma", "start_delay"], &[3]);
 }
 
 #[test]
 fn a_save_state_with_an_impossible_serial_bit_count_does_not_load() {
     for bits in [8, u8::MAX] {
-        assert_state_with_field_does_not_load(&[b"\x06serial", b"\x10bits_transferred"], &[bits]);
+        assert_state_with_field_does_not_load(&["serial", "bits_transferred"], &[bits]);
     }
 }
 
 #[test]
 fn a_save_state_with_an_impossible_speed_switch_does_not_load() {
-    let speed_switch: &[u8] = b"\x0cspeed_switch";
-    assert_state_with_field_does_not_load(&[speed_switch, b"\x12double_speed_delay"], &[7]);
-    assert_state_with_field_does_not_load(&[speed_switch, b"\x06freeze"], &[4]);
+    assert_state_with_field_does_not_load(&["speed_switch", "double_speed_delay"], &[7]);
+    assert_state_with_field_does_not_load(&["speed_switch", "freeze"], &[4]);
     assert_state_with_field_does_not_load(
-        &[speed_switch, b"\x0ahalt_units"],
+        &["speed_switch", "halt_units"],
         &0x2_0009_u32.to_le_bytes(),
     );
 }
 
 /// Where the value of the field at `path` (the names of the components it
-/// lies in and then its own, each with its length byte in front) starts in
-/// `state`.
-fn field_start(state: &[u8], path: &[&[u8]]) -> usize {
+/// lies in and then its own) starts in `state`, which stores each name with
+/// its length in one byte before it, and the value's length in four after it.
+fn field_start(state: &[u8], path: &[&str]) -> usize {
     path.iter().fold(0, |start, name| {
+        let mut stored_name = vec![name.len() as u8];
+        stored_name.extend_from_slice(name.as_bytes());
         start
             + state[start..]
-                .windows(name.len())
-                .position(|window| window == *name)
+                .windows(stored_name.len())
+                .position(|window| window == stored_name)
                 .expect("the state holds the field")
-            + name.len()
+            + stored_name.len()
     }) + size_of::<u32>()
 }
 
 /// Checks that a save state whose field at `path` (see `field_start`) holds
 /// `value` fails to load, leaves the emulator as it was, and that the
 /// emulator then runs on.
-fn assert_state_with_field_does_not_load(path: &[&[u8]], value: &[u8]) {
+fn assert_state_with_field_does_not_load(path: &[&str], value: &[u8]) {
     let rom = busy_rom();
     let mut emulator = booted(Model::CgbE, &rom);
     let mut state = emulator.save_state();
@@ -702,7 +714,7 @@ fn assert_state_with_field_does_not_load(path: &[&[u8]], value: &[u8]) {
 /// Loads `emulator`'s own state with the field at `path` (see `field_start`)
 /// set to `value`, and returns what the field holds once loaded, as the next
 /// state saved stores it.
-fn field_once_loaded(emulator: &mut Emulator, path: &[&[u8]], value: &[u8]) -> Vec<u8> {
+fn field_once_loaded(emulator: &mut Emulator, path: &[&str], value: &[u8]) -> Vec<u8> {
     let mut state = emulator.save_state();
     let start = field_start(&state, path);
     state[start..start + value.len()].copy_from_slice(value);
@@ -715,7 +727,7 @@ fn field_once_loaded(emulator: &mut Emulator, path: &[&[u8]], value: &[u8]) -> V
 #[test]
 fn a_save_state_with_a_vram_dma_length_past_seven_bits_loads_it_cut() {
     let mut emulator = booted(Model::CgbE, &busy_rom());
-    let path: &[&[u8]] = &[b"\x08vram_dma", b"\x0ftransfer_length"];
+    let path: &[&str] = &["vram_dma", "transfer_length"];
     assert_eq!(field_once_loaded(&mut emulator, path, &[0xFF]), [0x7F]);
 }
 
@@ -723,7 +735,7 @@ fn a_save_state_with_a_vram_dma_length_past_seven_bits_loads_it_cut() {
 fn a_state_at_the_most_time_since_power_on_saves_states_that_load_again() {
     let mut emulator = booted(Model::CgbE, &busy_rom());
     let mut state = emulator.save_state();
-    let start = field_start(&state, &[b"\x03bus", b"\x0celapsed_dots"]);
+    let start = field_start(&state, &["bus", "elapsed_dots"]);
     state[start..start + 8].copy_from_slice(&(1u64 << 62).to_le_bytes());
     emulator.load_state(&state).unwrap();
     emulator.run_frame(&mut Vec::new(), &mut Vec::new());
@@ -736,7 +748,7 @@ fn a_state_at_the_most_time_since_power_on_saves_states_that_load_again() {
 #[test]
 fn a_save_state_with_low_flag_bits_set_loads_them_cleared() {
     let mut emulator = booted(Model::CgbE, &busy_rom());
-    let path: &[&[u8]] = &[b"\x03cpu", b"\x09registers", b"\x01f"];
+    let path: &[&str] = &["cpu", "registers", "f"];
     assert_eq!(field_once_loaded(&mut emulator, path, &[0xFF]), [0xF0]);
 }
 
@@ -747,19 +759,10 @@ const WALL_CLOCK_NOW: f64 = 1_000_000_000_000.0;
 /// Milliseconds in an hour.
 const HOUR: f64 = 3_600_000.0;
 
-/// A DMG game of `cartridge_type` that runs `program` from 0x0150.
-fn cartridge_rom(cartridge_type: u8, program: &[u8]) -> Vec<u8> {
-    let header = header(0x00, 0x00, cartridge_type, 0x33);
-    let mut rom = vec![0; ROM_SIZE];
-    rom[HEADER_START..HEADER_START + header.len()].copy_from_slice(&header);
-    rom[BUSY_PROGRAM_START..BUSY_PROGRAM_START + program.len()].copy_from_slice(program);
-    rom
-}
-
 /// Cartridge effects whose clock follows `clock` and whose wall clock reads
 /// whatever the test sets.
 struct ClockEffects {
-    clock: crate::RtcClock,
+    clock: RtcClock,
     wall_clock: Arc<Mutex<f64>>,
 }
 
@@ -768,16 +771,16 @@ impl CartridgeEffects for ClockEffects {
         *self.wall_clock.lock().unwrap()
     }
 
-    fn rtc_clock(&self) -> crate::RtcClock {
+    fn rtc_clock(&self) -> RtcClock {
         self.clock
     }
 }
 
 /// An MBC3 game with a clock, booted on the DMG with its clock following
 /// `clock`, and the wall clock it reads.
-fn clock_game(clock: crate::RtcClock) -> (Emulator, Arc<Mutex<f64>>) {
+fn clock_game(clock: RtcClock) -> (Emulator, Arc<Mutex<f64>>) {
     let wall_clock = Arc::new(Mutex::new(WALL_CLOCK_NOW));
-    let rom = cartridge_rom(CARTRIDGE_TYPE_MBC3_TIMER_RAM_BATTERY, &[0x18, 0xFE]); // JR -2
+    let rom = cartridge_rom(CARTRIDGE_TYPE_MBC3_TIMER_RAM_BATTERY, IDLE_PROGRAM);
     let mut emulator = Emulator::new(Model::Dmg);
     emulator
         .load_rom(
@@ -793,41 +796,41 @@ fn clock_game(clock: crate::RtcClock) -> (Emulator, Arc<Mutex<f64>>) {
 }
 
 /// A clock showing day 3, 10:20:30, last brought up to date at `base`.
-fn ten_twenty_thirty(base: f64) -> crate::RtcState {
-    crate::RtcState {
+fn ten_twenty_thirty(base: f64) -> RtcState {
+    RtcState {
         seconds: 30,
         minutes: 20,
         hours: 10,
         days: 3,
         base_timestamp: base,
-        ..crate::RtcState::default()
+        ..RtcState::default()
     }
 }
 
 /// The time an emulator has run, in milliseconds, as the clock counts it on
 /// emulated time.
 fn emulated_millis(emulator: &Emulator) -> f64 {
-    emulator.address_bus().elapsed_dots() as f64 / 4_194.304
+    emulator.address_bus().elapsed_dots() as f64 * 1000.0 / DOTS_PER_SECOND as f64
 }
 
 #[test]
 fn the_clock_state_reads_back_on_its_own_clock() {
-    let (mut emulator, _) = clock_game(crate::RtcClock::WallClock);
+    let (mut emulator, _) = clock_game(RtcClock::WallClock);
     let state = ten_twenty_thirty(WALL_CLOCK_NOW - HOUR);
-    emulator.set_rtc_state(&state, crate::RtcClock::WallClock);
+    emulator.set_rtc_state(&state, RtcClock::WallClock);
 
-    assert_eq!(emulator.rtc_state(crate::RtcClock::WallClock), Some(state));
+    assert_eq!(emulator.rtc_state(RtcClock::WallClock), Some(state));
 }
 
 #[test]
 fn a_wall_clock_state_set_on_emulated_time_neither_stands_still_nor_jumps() {
-    let (mut emulator, _) = clock_game(crate::RtcClock::EmulatedTime);
+    let (mut emulator, _) = clock_game(RtcClock::EmulatedTime);
     emulator.set_rtc_state(
         &ten_twenty_thirty(WALL_CLOCK_NOW - HOUR),
-        crate::RtcClock::WallClock,
+        RtcClock::WallClock,
     );
 
-    let on_emulated_time = emulator.rtc_state(crate::RtcClock::EmulatedTime).unwrap();
+    let on_emulated_time = emulator.rtc_state(RtcClock::EmulatedTime).unwrap();
     assert_eq!(on_emulated_time.hours, 11, "the hour that passed counts");
     assert_eq!(
         (on_emulated_time.minutes, on_emulated_time.seconds),
@@ -837,7 +840,7 @@ fn a_wall_clock_state_set_on_emulated_time_neither_stands_still_nor_jumps() {
     assert!((0.0..1.0).contains(&behind), "{behind} ms behind");
 
     run_frames(&mut emulator, 120);
-    let two_seconds_later = emulator.rtc_state(crate::RtcClock::WallClock).unwrap();
+    let two_seconds_later = emulator.rtc_state(RtcClock::WallClock).unwrap();
     assert_eq!(
         (
             two_seconds_later.hours,
@@ -854,19 +857,19 @@ fn a_wall_clock_state_set_on_emulated_time_neither_stands_still_nor_jumps() {
 /// the registers' widths before the hour it was away is counted.
 #[test]
 fn a_damaged_wall_clock_state_set_on_emulated_time_is_cut_before_it_counts() {
-    let (mut emulator, _) = clock_game(crate::RtcClock::EmulatedTime);
-    let damaged = crate::RtcState {
+    let (mut emulator, _) = clock_game(RtcClock::EmulatedTime);
+    let damaged = RtcState {
         milliseconds: 0xFFFF,
         seconds: 0xFF,
         minutes: 0xFF,
         hours: 0xFF,
         days: 0xFFFF,
         base_timestamp: WALL_CLOCK_NOW - HOUR,
-        ..crate::RtcState::default()
+        ..RtcState::default()
     };
-    emulator.set_rtc_state(&damaged, crate::RtcClock::WallClock);
+    emulator.set_rtc_state(&damaged, RtcClock::WallClock);
 
-    let clock = emulator.rtc_state(crate::RtcClock::EmulatedTime).unwrap();
+    let clock = emulator.rtc_state(RtcClock::EmulatedTime).unwrap();
     assert_eq!(
         (
             clock.days,
@@ -881,32 +884,29 @@ fn a_damaged_wall_clock_state_set_on_emulated_time_is_cut_before_it_counts() {
 
 #[test]
 fn an_emulated_time_state_set_on_the_wall_clock_neither_stands_still_nor_jumps() {
-    let (mut emulator, wall_clock) = clock_game(crate::RtcClock::WallClock);
+    let (mut emulator, wall_clock) = clock_game(RtcClock::WallClock);
     let start = ten_twenty_thirty(0.0);
-    emulator.set_rtc_state(&start, crate::RtcClock::EmulatedTime);
+    emulator.set_rtc_state(&start, RtcClock::EmulatedTime);
 
-    let on_the_wall_clock = emulator.rtc_state(crate::RtcClock::WallClock).unwrap();
+    let on_the_wall_clock = emulator.rtc_state(RtcClock::WallClock).unwrap();
     assert_eq!(on_the_wall_clock.days, 3, "no decades were counted");
     assert_eq!(on_the_wall_clock.hours, 10);
     assert!((WALL_CLOCK_NOW - on_the_wall_clock.base_timestamp) < 1.0);
 
     *wall_clock.lock().unwrap() += 5_000.0;
-    let back = emulator.rtc_state(crate::RtcClock::EmulatedTime).unwrap();
+    let back = emulator.rtc_state(RtcClock::EmulatedTime).unwrap();
     assert_eq!((back.hours, back.minutes, back.seconds), (10, 20, 35));
 }
 
 #[test]
 fn a_save_state_moves_its_clock_over_to_the_clock_the_loading_emulator_follows() {
-    let (mut saved, _) = clock_game(crate::RtcClock::WallClock);
-    saved.set_rtc_state(
-        &ten_twenty_thirty(WALL_CLOCK_NOW),
-        crate::RtcClock::WallClock,
-    );
+    let (mut saved, _) = clock_game(RtcClock::WallClock);
+    saved.set_rtc_state(&ten_twenty_thirty(WALL_CLOCK_NOW), RtcClock::WallClock);
     let state = saved.save_state();
 
-    let (mut loaded, _) = clock_game(crate::RtcClock::EmulatedTime);
+    let (mut loaded, _) = clock_game(RtcClock::EmulatedTime);
     loaded.load_state(&state).unwrap();
-    let clock = loaded.rtc_state(crate::RtcClock::EmulatedTime).unwrap();
+    let clock = loaded.rtc_state(RtcClock::EmulatedTime).unwrap();
     assert_eq!(
         (clock.days, clock.hours, clock.minutes, clock.seconds),
         (3, 10, 20, 30)
@@ -915,35 +915,32 @@ fn a_save_state_moves_its_clock_over_to_the_clock_the_loading_emulator_follows()
     assert!((0.0..1.0).contains(&behind), "{behind} ms behind");
 
     run_frames(&mut loaded, 60);
-    let a_second_later = loaded.rtc_state(crate::RtcClock::WallClock).unwrap();
+    let a_second_later = loaded.rtc_state(RtcClock::WallClock).unwrap();
     assert_eq!(a_second_later.seconds, 31);
 
-    let (mut back, _) = clock_game(crate::RtcClock::WallClock);
+    let (mut back, _) = clock_game(RtcClock::WallClock);
     back.load_state(&loaded.save_state()).unwrap();
-    let clock = back.rtc_state(crate::RtcClock::WallClock).unwrap();
+    let clock = back.rtc_state(RtcClock::WallClock).unwrap();
     assert_eq!((clock.hours, clock.minutes, clock.seconds), (10, 20, 31));
 }
 
 #[test]
 fn a_save_state_on_the_same_clock_keeps_its_clock_as_it_is() {
-    let (mut saved, _) = clock_game(crate::RtcClock::WallClock);
+    let (mut saved, _) = clock_game(RtcClock::WallClock);
     let state_clock = ten_twenty_thirty(WALL_CLOCK_NOW - HOUR);
-    saved.set_rtc_state(&state_clock, crate::RtcClock::WallClock);
+    saved.set_rtc_state(&state_clock, RtcClock::WallClock);
     let state = saved.save_state();
 
-    let (mut loaded, _) = clock_game(crate::RtcClock::WallClock);
+    let (mut loaded, _) = clock_game(RtcClock::WallClock);
     loaded.load_state(&state).unwrap();
-    assert_eq!(
-        loaded.rtc_state(crate::RtcClock::WallClock),
-        Some(state_clock)
-    );
+    assert_eq!(loaded.rtc_state(RtcClock::WallClock), Some(state_clock));
 }
 
 #[test]
 fn a_game_without_a_clock_has_no_clock_state() {
     let mut emulator = booted(Model::Dmg, &ram_writing_rom(0x0A));
-    emulator.set_rtc_state(&ten_twenty_thirty(0.0), crate::RtcClock::WallClock);
-    assert_eq!(emulator.rtc_state(crate::RtcClock::WallClock), None);
+    emulator.set_rtc_state(&ten_twenty_thirty(0.0), RtcClock::WallClock);
+    assert_eq!(emulator.rtc_state(RtcClock::WallClock), None);
 }
 
 /// A rumble cartridge game that switches the motor on, waits `on` times
@@ -965,18 +962,24 @@ fn rumble_rom(on: u8, off: u8) -> Vec<u8> {
     cartridge_rom(CARTRIDGE_TYPE_MBC5_RUMBLE, &program)
 }
 
+/// A rumble cartridge game that switches the motor on and leaves it on.
+fn always_rumbling_rom() -> Vec<u8> {
+    #[rustfmt::skip]
+    let program = [
+        0x3E, 0x08, 0xEA, 0x00, 0x40, // LD A, 0x08; LD (0x4000), A
+        0x18, 0xFE,                   // JR -2
+    ];
+    cartridge_rom(CARTRIDGE_TYPE_MBC5_RUMBLE, &program)
+}
+
 #[test]
 fn the_rumble_level_is_the_share_of_the_time_the_motor_was_on() {
-    for (on, off, expected) in [(1, 0, 1.0), (2, 2, 0.5), (1, 3, 0.25)] {
-        let off = if off == 0 { 1 } else { off };
-        let rom = if expected == 1.0 {
-            cartridge_rom(
-                CARTRIDGE_TYPE_MBC5_RUMBLE,
-                &[0x3E, 0x08, 0xEA, 0x00, 0x40, 0x18, 0xFE], // motor on; JR -2
-            )
-        } else {
-            rumble_rom(on, off)
-        };
+    let games = [
+        ("always on", always_rumbling_rom(), 1.0),
+        ("on half the time", rumble_rom(2, 2), 0.5),
+        ("on a quarter of the time", rumble_rom(1, 3), 0.25),
+    ];
+    for (name, rom, expected) in games {
         let mut emulator = booted(Model::Dmg, &rom);
         run_frames(&mut emulator, 2);
         emulator.take_rumble_level();
@@ -985,7 +988,7 @@ fn the_rumble_level_is_the_share_of_the_time_the_motor_was_on() {
             let level = emulator.take_rumble_level();
             assert!(
                 (level - expected).abs() < 0.05,
-                "on {on}, off {off}, frame {frame}: {level}, expected {expected}"
+                "{name}, frame {frame}: {level}, expected {expected}"
             );
         }
     }
@@ -1000,11 +1003,7 @@ fn games_without_a_rumble_motor_never_rumble() {
 
 #[test]
 fn the_rumble_level_follows_a_loaded_save_state() {
-    let rom = cartridge_rom(
-        CARTRIDGE_TYPE_MBC5_RUMBLE,
-        &[0x3E, 0x08, 0xEA, 0x00, 0x40, 0x18, 0xFE], // motor on; JR -2
-    );
-    let mut emulator = booted(Model::Dmg, &rom);
+    let mut emulator = booted(Model::Dmg, &always_rumbling_rom());
     let before_the_motor = emulator.save_state();
     run_frames(&mut emulator, 2);
     let with_the_motor_on = emulator.save_state();
@@ -1058,7 +1057,7 @@ fn without_the_clock_source(mut state: Vec<u8>) -> Vec<u8> {
 
 #[test]
 fn a_state_from_before_the_clock_source_was_stored_loads_its_clock_as_it_is() {
-    for clock in [crate::RtcClock::WallClock, crate::RtcClock::EmulatedTime] {
+    for clock in [RtcClock::WallClock, RtcClock::EmulatedTime] {
         let (mut saved, _) = clock_game(clock);
         let state_clock = ten_twenty_thirty(1_000.0);
         saved.set_rtc_state(&state_clock, clock);
@@ -1132,7 +1131,7 @@ fn memory_changed_directly_is_kept_in_save_states() {
 /// in reset again.
 #[test]
 fn an_older_super_game_boy_state_past_the_boot_rom_skips_the_intro() {
-    let rom = program_rom(Model::Sgb, &[0x18, 0xFE]);
+    let rom = program_rom(Model::Sgb, IDLE_PROGRAM);
     let emulator = booted(Model::Sgb, &rom);
     assert!(!emulator.address_bus().held_in_reset());
 
@@ -1161,7 +1160,7 @@ fn an_older_super_game_boy_state_past_the_boot_rom_skips_the_intro() {
 #[test]
 fn the_super_game_boy_intro_is_over_before_the_game_runs() {
     for model in [Model::Sgb, Model::Sgb2] {
-        let rom = program_rom(model, &[0x18, 0xFE]);
+        let rom = program_rom(model, IDLE_PROGRAM);
         let mut emulator = booted(model, &rom);
         let gpu = emulator.address_bus_mut().gpu_mut_for_tests();
         assert!(gpu.sgb().unwrap().intro_over(), "{model:?}");
@@ -1170,7 +1169,7 @@ fn the_super_game_boy_intro_is_over_before_the_game_runs() {
 
 #[test]
 fn the_players_super_game_boy_choices_stay_when_a_state_loads() {
-    let rom = program_rom(Model::Sgb, &[0x18, 0xFE]);
+    let rom = program_rom(Model::Sgb, IDLE_PROGRAM);
     let mut emulator = booted(Model::Sgb, &rom);
     assert!(emulator.sgb_player_palette_allowed());
     let state = emulator.save_state();
@@ -1190,7 +1189,7 @@ fn the_players_super_game_boy_choices_stay_when_a_state_loads() {
 
 #[test]
 fn other_models_have_no_super_game_boy_menu() {
-    let rom = program_rom(Model::Dmg, &[0x18, 0xFE]);
+    let rom = program_rom(Model::Dmg, IDLE_PROGRAM);
     let mut emulator = booted(Model::Dmg, &rom);
     emulator.set_sgb_player_palette(Some([0; 4]));
     emulator.set_sgb_border(SgbBorder::Nubo);
@@ -1201,7 +1200,7 @@ fn other_models_have_no_super_game_boy_menu() {
 
 #[test]
 fn the_super_game_boy_sees_the_buttons_the_player_holds() {
-    let rom = program_rom(Model::Sgb, &[0x18, 0xFE]);
+    let rom = program_rom(Model::Sgb, IDLE_PROGRAM);
     let mut emulator = booted(Model::Sgb, &rom);
     let held = |emulator: &Emulator| {
         emulator
@@ -1310,7 +1309,7 @@ fn held_keys_change_in_one_go() {
 
 #[test]
 fn a_super_game_boy_menu_change_shows_on_the_last_frame_at_once() {
-    let rom = program_rom(Model::Sgb, &[0x18, 0xFE]);
+    let rom = program_rom(Model::Sgb, IDLE_PROGRAM);
     let mut emulator = booted(Model::Sgb, &rom);
     // Past the intro, which shows instead of the game.
     let (mut left, mut right) = (Vec::new(), Vec::new());
@@ -1327,7 +1326,7 @@ fn a_super_game_boy_menu_change_shows_on_the_last_frame_at_once() {
 /// new emulator that loads the same state.
 #[test]
 fn a_super_game_boy_state_loaded_into_the_running_emulator_goes_on_like_a_new_one() {
-    let rom = program_rom(Model::Sgb, &[0x18, 0xFE]);
+    let rom = program_rom(Model::Sgb, IDLE_PROGRAM);
     let (mut left, mut right) = (Vec::new(), Vec::new());
     let mut emulator = booted(Model::Sgb, &rom);
     for _ in 0..30 {

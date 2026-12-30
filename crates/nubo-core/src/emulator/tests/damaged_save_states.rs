@@ -18,7 +18,7 @@
 //! `NUBO_DAMAGED_STATE_PAIRS` sets how many random pairs each model tries instead, for a longer
 //! run.
 
-use super::{BUSY_PROGRAM_START, HEADER_START, ROM_SIZE, booted, header};
+use super::{HEADER_START, PROGRAM_START, ROM_SIZE, booted, header};
 use crate::address_bus::effects::empty_cartridge_effects;
 use crate::test_random::Random;
 use crate::{Emulator, Model, SgbBorder, SgbBorderTime};
@@ -268,7 +268,7 @@ impl Program {
 
     /// A jump to `target` (`JP target`), which may be further away than a relative one reaches.
     fn jump_to(&mut self, target: usize) {
-        let address = u16::try_from(BUSY_PROGRAM_START + target).expect("an address in the ROM");
+        let address = u16::try_from(PROGRAM_START + target).expect("an address in the ROM");
         let [low, high] = address.to_le_bytes();
         self.bytes(&[0xC3, low, high]);
     }
@@ -440,8 +440,8 @@ fn busy_game(model: Model, cartridge_type: u8) -> Vec<u8> {
     program.jump_to(frame);
 
     let program = program.0;
-    assert!(BUSY_PROGRAM_START + program.len() < routine);
-    rom[BUSY_PROGRAM_START..BUSY_PROGRAM_START + program.len()].copy_from_slice(&program);
+    assert!(PROGRAM_START + program.len() < routine);
+    rom[PROGRAM_START..PROGRAM_START + program.len()].copy_from_slice(&program);
     rom
 }
 
