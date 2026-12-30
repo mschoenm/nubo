@@ -628,71 +628,72 @@ fn run_frame_goes_on_alike_after_loading_a_save_state() {
 
 #[test]
 fn a_save_state_with_an_impossible_time_since_power_on_does_not_load() {
-    assert_state_with_field_does_not_load(&[b"\x0celapsed_dots"], &u64::MAX.to_le_bytes());
+    assert_state_with_field_does_not_load(&["elapsed_dots"], &u64::MAX.to_le_bytes());
 }
 
 #[test]
 fn a_save_state_with_an_impossible_ppu_dot_debt_does_not_load() {
     for debt in [i16::MIN, -2, 3, i16::MAX] {
-        assert_state_with_field_does_not_load(&[b"\x0cppu_dot_debt"], &debt.to_le_bytes());
+        assert_state_with_field_does_not_load(&["ppu_dot_debt"], &debt.to_le_bytes());
     }
 }
 
 #[test]
 fn a_save_state_with_memory_cut_off_outside_stop_mode_does_not_load() {
-    for name in [b"\x03oam".as_slice(), b"\x04vram", b"\x08palettes"] {
-        assert_state_with_field_does_not_load(&[b"\x03ppu", b"\x0bstop_blocks", name], &[1]);
+    for name in ["oam", "vram", "palettes"] {
+        assert_state_with_field_does_not_load(&["ppu", "stop_blocks", name], &[1]);
     }
 }
 
 #[test]
 fn a_save_state_with_an_impossible_oam_dma_does_not_load() {
     for offset in [161, u8::MAX] {
-        assert_state_with_field_does_not_load(&[b"\x07oam_dma", b"\x06offset"], &[offset]);
+        assert_state_with_field_does_not_load(&["oam_dma", "offset"], &[offset]);
     }
     assert_state_with_field_does_not_load(
-        &[b"\x07oam_dma", b"\x0esource_address"],
+        &["oam_dma", "source_address"],
         &0xFFFF_u16.to_le_bytes(),
     );
-    assert_state_with_field_does_not_load(&[b"\x07oam_dma", b"\x0bstart_delay"], &[3]);
+    assert_state_with_field_does_not_load(&["oam_dma", "start_delay"], &[3]);
 }
 
 #[test]
 fn a_save_state_with_an_impossible_serial_bit_count_does_not_load() {
     for bits in [8, u8::MAX] {
-        assert_state_with_field_does_not_load(&[b"\x06serial", b"\x10bits_transferred"], &[bits]);
+        assert_state_with_field_does_not_load(&["serial", "bits_transferred"], &[bits]);
     }
 }
 
 #[test]
 fn a_save_state_with_an_impossible_speed_switch_does_not_load() {
-    let speed_switch: &[u8] = b"\x0cspeed_switch";
-    assert_state_with_field_does_not_load(&[speed_switch, b"\x12double_speed_delay"], &[7]);
-    assert_state_with_field_does_not_load(&[speed_switch, b"\x06freeze"], &[4]);
+    assert_state_with_field_does_not_load(&["speed_switch", "double_speed_delay"], &[7]);
+    assert_state_with_field_does_not_load(&["speed_switch", "freeze"], &[4]);
     assert_state_with_field_does_not_load(
-        &[speed_switch, b"\x0ahalt_units"],
+        &["speed_switch", "halt_units"],
         &0x2_0009_u32.to_le_bytes(),
     );
 }
 
 /// Where the value of the field at `path` (the names of the components it
-/// lies in and then its own, each with its length byte in front) starts in
-/// `state`.
-fn field_start(state: &[u8], path: &[&[u8]]) -> usize {
+/// lies in and then its own) starts in `state`, which stores each name with
+/// its length in one byte before it, and the value's length in four after it.
+fn field_start(state: &[u8], path: &[&str]) -> usize {
     path.iter().fold(0, |start, name| {
+        let mut stored_name = vec![name.len() as u8];
+        stored_name.extend_from_slice(name.as_bytes());
         start
             + state[start..]
-                .windows(name.len())
-                .position(|window| window == *name)
+                .windows(stored_name.len())
+                .position(|window| window == stored_name)
                 .expect("the state holds the field")
-            + name.len()
+            + stored_name.len()
     }) + size_of::<u32>()
 }
 
 /// Checks that a save state whose field at `path` (see `field_start`) holds
 /// `value` fails to load, leaves the emulator as it was, and that the
 /// emulator then runs on.
-fn assert_state_with_field_does_not_load(path: &[&[u8]], value: &[u8]) {
+fn assert_state_with_field_does_not_load(path: &[&str], value: &[u8]) {
     let rom = busy_rom();
     let mut emulator = booted(Model::CgbE, &rom);
     let mut state = emulator.save_state();
@@ -711,7 +712,7 @@ fn assert_state_with_field_does_not_load(path: &[&[u8]], value: &[u8]) {
 /// Loads `emulator`'s own state with the field at `path` (see `field_start`)
 /// set to `value`, and returns what the field holds once loaded, as the next
 /// state saved stores it.
-fn field_once_loaded(emulator: &mut Emulator, path: &[&[u8]], value: &[u8]) -> Vec<u8> {
+fn field_once_loaded(emulator: &mut Emulator, path: &[&str], value: &[u8]) -> Vec<u8> {
     let mut state = emulator.save_state();
     let start = field_start(&state, path);
     state[start..start + value.len()].copy_from_slice(value);
@@ -724,7 +725,7 @@ fn field_once_loaded(emulator: &mut Emulator, path: &[&[u8]], value: &[u8]) -> V
 #[test]
 fn a_save_state_with_a_vram_dma_length_past_seven_bits_loads_it_cut() {
     let mut emulator = booted(Model::CgbE, &busy_rom());
-    let path: &[&[u8]] = &[b"\x08vram_dma", b"\x0ftransfer_length"];
+    let path: &[&str] = &["vram_dma", "transfer_length"];
     assert_eq!(field_once_loaded(&mut emulator, path, &[0xFF]), [0x7F]);
 }
 
@@ -732,7 +733,7 @@ fn a_save_state_with_a_vram_dma_length_past_seven_bits_loads_it_cut() {
 fn a_state_at_the_most_time_since_power_on_saves_states_that_load_again() {
     let mut emulator = booted(Model::CgbE, &busy_rom());
     let mut state = emulator.save_state();
-    let start = field_start(&state, &[b"\x03bus", b"\x0celapsed_dots"]);
+    let start = field_start(&state, &["bus", "elapsed_dots"]);
     state[start..start + 8].copy_from_slice(&(1u64 << 62).to_le_bytes());
     emulator.load_state(&state).unwrap();
     emulator.run_frame(&mut Vec::new(), &mut Vec::new());
@@ -745,7 +746,7 @@ fn a_state_at_the_most_time_since_power_on_saves_states_that_load_again() {
 #[test]
 fn a_save_state_with_low_flag_bits_set_loads_them_cleared() {
     let mut emulator = booted(Model::CgbE, &busy_rom());
-    let path: &[&[u8]] = &[b"\x03cpu", b"\x09registers", b"\x01f"];
+    let path: &[&str] = &["cpu", "registers", "f"];
     assert_eq!(field_once_loaded(&mut emulator, path, &[0xFF]), [0xF0]);
 }
 
