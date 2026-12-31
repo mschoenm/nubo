@@ -53,25 +53,28 @@ impl Gpu {
         );
     }
 
+    /// Copies the whole row starting at offset `from_row` to the row at `to_row`.
+    fn copy_oam_row(&mut self, from_row: usize, to_row: usize) {
+        self.copy_oam_bytes(from_row, to_row, 0..OAM_ROW_SIZE);
+    }
+
     /// Corrupts OAM like a CPU write (or a 16-bit increment or decrement) during OAM scan.
     pub(crate) fn trigger_oam_bug_write(&mut self) {
-        if self.oam_bug_applies(8) {
+        if self.oam_bug_applies(OAM_ROW_SIZE) {
             let row = self.oam_scan_row as usize;
-            let previous_row = row - OAM_ROW_SIZE;
-
-            let a = self.read_oam_word(row);
-            let b = self.read_oam_word(previous_row);
-            let c = self.read_oam_word(previous_row + 4);
-
-            let corrupted = ((a ^ c) & (b ^ c)) ^ c;
+            let corrupted = glitch_write(
+                self.read_oam_word(row),
+                self.read_oam_word(row - 8),
+                self.read_oam_word(row - 4),
+            );
             self.write_oam_word(row, corrupted);
-            self.copy_oam_bytes(previous_row, row, 2..8);
+            self.copy_oam_bytes(row - 8, row, 2..OAM_ROW_SIZE);
         }
     }
 
     /// Corrupts OAM like a CPU read during OAM scan.
     pub(crate) fn trigger_oam_bug_read(&mut self) {
-        if !self.oam_bug_applies(8) {
+        if !self.oam_bug_applies(OAM_ROW_SIZE) {
             return;
         }
 
@@ -92,14 +95,15 @@ impl Gpu {
             }
         }
 
-        self.copy_oam_bytes(row - 8, row, 0..8);
+        self.copy_oam_row(row - 8, row);
         if row == 0x80 || (self.model == Model::Mgb && row == 0x40) {
-            self.copy_oam_bytes(row, 0, 0..8);
+            self.copy_oam_row(row, 0);
         }
     }
 
     /// The read corruption when the PPU's byte offset has `row & 0x18 == 0x10`, which also
-    /// overwrites the eight bytes 16 before it.
+    /// overwrites the eight bytes 16 before it. An instruction that reads and increments or
+    /// decrements in the same cycle starts with it on every row (`trigger_oam_bug_mixed`).
     fn secondary_read_corruption(&mut self, row: usize) {
         let corrupted = glitch_read_secondary(
             self.read_oam_word(row - 16),
@@ -108,7 +112,7 @@ impl Gpu {
             self.read_oam_word(row - 4),
         );
         self.write_oam_word(row - 8, corrupted);
-        self.copy_oam_bytes(row - 8, row - 16, 0..8);
+        self.copy_oam_row(row - 8, row - 16);
     }
 
     /// The read corruption when the PPU's byte offset has `row & 0x18 == 0`, which mixes in words
@@ -144,8 +148,8 @@ impl Gpu {
             self.tertiary_read_glitch(row, glitch)
         };
         self.write_oam_word(row - 8, corrupted);
-        self.copy_oam_bytes(row - 8, row - 16, 0..8);
-        self.copy_oam_bytes(row - 8, row - 32, 0..8);
+        self.copy_oam_row(row - 8, row - 16);
+        self.copy_oam_row(row - 8, row - 32);
     }
 
     /// Applies one of the five-word read formulas to the words at offset `row` and 4, 8, 16 and 32
@@ -165,19 +169,8 @@ impl Gpu {
     pub(crate) fn trigger_oam_bug_mixed(&mut self) {
         if self.oam_bug_applies(32) {
             let row = self.oam_scan_row as usize;
-            let previous_row = row - 8;
-            let row_before_previous = row - 16;
-
-            let a = self.read_oam_word(row_before_previous);
-            let b = self.read_oam_word(previous_row);
-            let c = self.read_oam_word(row);
-            let d = self.read_oam_word(previous_row + 4);
-
-            let corrupted = (b & (a | c | d)) | (a & c & d);
-            self.write_oam_word(previous_row, corrupted);
-            self.copy_oam_bytes(previous_row, row, 0..8);
-            self.copy_oam_bytes(previous_row, row_before_previous, 0..8);
-
+            self.secondary_read_corruption(row);
+            self.copy_oam_row(row - 8, row);
             self.trigger_oam_bug_read();
         }
     }
@@ -186,6 +179,12 @@ impl Gpu {
 // The glitch formulas keep SameBoy's one-letter names for the OAM words they mix, so they can be
 // compared with SameBoy's side by side. Each doc comment says which word each letter is, as a byte
 // offset from the row the PPU is reading.
+
+/// The write corruption: `a` is the row's word, `b` the word 8 bytes before it and `c` the word 4
+/// bytes before it.
+fn glitch_write(a: u16, b: u16, c: u16) -> u16 {
+    ((a ^ c) & (b ^ c)) ^ c
+}
 
 /// The plain read corruption: `a` is the row's word, `b` the word 8 bytes before it and `c` the
 /// word 4 bytes before it.
