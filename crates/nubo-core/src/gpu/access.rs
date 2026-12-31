@@ -102,24 +102,12 @@ impl Gpu {
             }
     }
 
-    /// Whether CPU writes to VRAM are ignored now.
+    /// Whether CPU writes to VRAM are ignored now, which is whenever reads are blocked. Only the DMG
+    /// still lets writes through in the dots between OAM scan and mode 3 (SameBoy).
     pub(crate) fn vram_write_blocked(&self) -> bool {
-        self.lcd_enabled()
-            && match self.line_state {
-                LineState::OamScan => {
-                    let block_dot = match self.timing {
-                        // The DMG blocks VRAM reads in the dots between OAM scan and mode 3 (see
-                        // `vram_read_blocked`) but still lets writes through (SameBoy).
-                        TimingVariant::Dmg => return false,
-                        TimingVariant::Cgb => CGB_VRAM_BLOCK_DOT,
-                        TimingVariant::CgbDoubleSpeed => DOUBLE_SPEED_VRAM_BLOCK_DOT,
-                    };
-                    !self.first_line_after_lcd_on && self.line_dot >= block_dot
-                }
-                LineState::Drawing => self.countdowns.first_line_vram_grace == 0,
-                LineState::HBlank => self.drawing_just_ended(),
-                LineState::VBlank => false,
-            }
+        let dmg_before_mode_3 =
+            self.timing == TimingVariant::Dmg && self.line_state == LineState::OamScan;
+        self.vram_read_blocked() && !dmg_before_mode_3
     }
 
     /// Maps a CPU offset into the 8 KiB VRAM window to `video_ram`, using the bank selected by VBK
