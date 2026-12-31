@@ -7,7 +7,7 @@
 //! register (BCPD/OCPD).
 
 use crate::serializable::{FieldWriter, Serializable, read_fields};
-use crate::utils::is_bit_set;
+use crate::utils::{is_bit_set, set_bit};
 
 /// An RGBA color as stored in the frame buffer.
 pub(super) type Color = [u8; 4];
@@ -73,16 +73,10 @@ fn color_number(palette_number: u8, color_id: u8) -> usize {
     usize::from(palette_number) * COLORS_PER_PALETTE + usize::from(color_id)
 }
 
-/// Reads the little-endian RGB555 color for a palette number and color ID from CGB palette RAM.
-#[cfg(test)]
-fn read_rgb555(palette_ram: &[u8; CGB_PALETTE_RAM_SIZE], palette_number: u8, color_id: u8) -> u16 {
-    color_rgb555(palette_ram, color_number(palette_number, color_id))
-}
-
 /// Reads color number `color` (palette number * 4 + color ID) from CGB palette RAM.
 fn color_rgb555(palette_ram: &[u8; CGB_PALETTE_RAM_SIZE], color: usize) -> u16 {
     let index = color * BYTES_PER_RGB555_COLOR;
-    u16::from(palette_ram[index]) | (u16::from(palette_ram[index + 1]) << 8)
+    u16::from_le_bytes([palette_ram[index], palette_ram[index + 1]])
 }
 
 /// Every color of CGB palette RAM as RGBA.
@@ -110,7 +104,7 @@ fn write_palette_ram(
 /// auto-increment bit is set. The write counts even when the PPU blocked it.
 fn advance_palette_index(index_register: &mut u8) {
     if is_bit_set(*index_register, AUTO_INCREMENT_BIT) {
-        *index_register = index_register.wrapping_add(1) | 0x80;
+        *index_register = set_bit(index_register.wrapping_add(1), AUTO_INCREMENT_BIT);
     }
 }
 
@@ -251,16 +245,6 @@ impl Palettes {
             .map(|shade| DMG_SHADES[shade as usize])
     }
 
-    #[cfg(test)]
-    fn cgb_bg_rgb555(&self, palette_number: u8, color_id: u8) -> u16 {
-        read_rgb555(&self.bg_palette_ram, palette_number, color_id)
-    }
-
-    #[cfg(test)]
-    fn cgb_object_rgb555(&self, palette_number: u8, color_id: u8) -> u16 {
-        read_rgb555(&self.object_palette_ram, palette_number, color_id)
-    }
-
     /// The color of a background or window pixel on CGB hardware. In DMG compatibility mode (a
     /// DMG game running on CGB) the color ID first goes through BGP.
     pub(super) fn cgb_bg_color(
@@ -348,11 +332,6 @@ impl Palettes {
 mod tests {
     use super::*;
 
-    fn color_id(bit_index: u8, high_byte: u8, low_byte: u8) -> u8 {
-        let bit = 7 - bit_index;
-        (((high_byte >> bit) & 1) << 1) | ((low_byte >> bit) & 1)
-    }
-
     fn fill_test_palette_ram(palette_ram: &mut [u8; CGB_PALETTE_RAM_SIZE]) {
         let values = (0x11..=0xFF).step_by(0x11);
         for (color, value) in palette_ram.as_chunks_mut::<2>().0.iter_mut().zip(values) {
@@ -377,13 +356,15 @@ mod tests {
     #[test]
     fn should_lookup_background_palette() {
         let palettes = palettes_with_test_bg_palettes();
-        assert_eq!(palettes.cgb_bg_rgb555(3, 1), 0xEEEE);
+        let color = color_rgb555(&palettes.bg_palette_ram, color_number(3, 1));
+        assert_eq!(color, 0xEEEE);
     }
 
     #[test]
     fn should_lookup_object_palette() {
         let palettes = palettes_with_test_object_palettes();
-        assert_eq!(palettes.cgb_object_rgb555(2, 2), 0xBBBB);
+        let color = color_rgb555(&palettes.object_palette_ram, color_number(2, 2));
+        assert_eq!(color, 0xBBBB);
     }
 
     #[test]
@@ -474,9 +455,7 @@ mod tests {
     #[test]
     fn should_calculate_background_color() {
         let palettes = palettes_with_test_bg_palettes();
-
-        let color_id = color_id(0, 0b0010_1010, 0b1101_0101);
-        let color = palettes.cgb_bg_color(3, color_id, false);
+        let color = palettes.cgb_bg_color(3, 1, false);
 
         assert_eq!(color, [0x73, 0xBD, 0xDE, 0xFF]);
     }
@@ -484,9 +463,7 @@ mod tests {
     #[test]
     fn should_calculate_object_color() {
         let palettes = palettes_with_test_object_palettes();
-
-        let color_id = color_id(0, 0b0010_1010, 0b1101_0101);
-        let color = palettes.cgb_object_color(3, color_id, false);
+        let color = palettes.cgb_object_color(3, 1, false);
 
         assert_eq!(color, Some([0x73, 0xBD, 0xDE, 0xFF]));
     }
@@ -494,9 +471,7 @@ mod tests {
     #[test]
     fn should_return_none_when_calculating_object_color_with_color_id_0() {
         let palettes = palettes_with_test_object_palettes();
-
-        let color_id = color_id(0, 0b0010_1010, 0b0101_0101);
-        let color = palettes.cgb_object_color(3, color_id, false);
+        let color = palettes.cgb_object_color(3, 0, false);
 
         assert_eq!(color, None);
     }
