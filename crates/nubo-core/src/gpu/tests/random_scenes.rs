@@ -1,55 +1,37 @@
 //! Randomized tests of the PPU on random scenes: random VRAM, OAM, palettes and registers on DMG,
 //! CGB and CGB in double speed, with register writes at random dots.
 //!
-//! They check that the bulk runs (`Gpu::run_dots` with its steady stretches and plain pixels) give
-//! exactly what running dot by dot does, down to every byte of a save state after each stretch,
-//! often ended near a line's timing events, that the quiet dots a bulk run promises (the ones the
-//! address bus may leave the PPU behind for) hold no interrupt, frame or HBlank signal the CPU
-//! could see, and that a save state taken at any dot carries on
-//! exactly like the PPU it came from and can't make the PPU panic when corrupted. Now and then the
-//! comparison also switches the LCD off for a while, enters STOP mode or runs an OAM DMA transfer
-//! (see `Event`), so that the bulk runs' paths for those are compared too.
+//! They check that:
+//!
+//! - The bulk runs (`Gpu::run_dots` with its steady stretches and plain pixels) give exactly what
+//!   running dot by dot does, down to every byte of a save state after each stretch. The stretches
+//!   often end near a line's timing events.
+//! - The quiet dots a bulk run promises (the ones the address bus may leave the PPU behind for)
+//!   hold no interrupt, frame or HBlank signal the CPU could see.
+//! - A save state taken at any dot carries on exactly like the PPU it came from, and can't make the
+//!   PPU panic when corrupted.
+//!
+//! Now and then the comparison also switches the LCD off for a while, enters STOP mode or runs an
+//! OAM DMA transfer (see `Event`), so that the bulk runs' paths for those are compared too.
 //!
 //! `NUBO_RANDOM_SCENES` sets how many scenes the comparison of bulk runs with running dot by dot
 //! tries (18 by default, a few seconds in a debug build), and `NUBO_RANDOM_SEED` the seed it starts
 //! from, which a failure reports. The nightly run tries thousands with a new seed each night.
 
+use super::serialize;
 use crate::address_bus::MemoryMapped;
 use crate::address_bus::hdma::HdmaState;
 use crate::clock::dots_per_m_cycle;
 use crate::gpu::{DOTS_PER_FRAME, DOTS_PER_LINE, Gpu, OamDmaAccess};
 use crate::model::Model;
 use crate::serializable::Serializable;
+use crate::test_random::Random;
 use std::collections::VecDeque;
 
-/// A small pseudo-random number generator (xorshift64), so that the tests are repeatable.
-struct TestRandom(u64);
-
-impl TestRandom {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn byte(&mut self) -> u8 {
-        self.next().to_le_bytes()[3]
-    }
-
-    /// A number from 0 to `limit - 1`.
-    fn below(&mut self, limit: u32) -> u32 {
-        u32::try_from(self.next() % u64::from(limit)).expect("below a u32")
-    }
-
-    /// A byte from 0 to `limit - 1`.
-    fn byte_below(&mut self, limit: u8) -> u8 {
-        u8::try_from(self.below(u32::from(limit))).expect("below a u8")
-    }
-
-    fn chance(&mut self, percent: u32) -> bool {
-        self.below(100) < percent
-    }
+/// A number of dots from 0 to `limit - 1`.
+fn dots_below(random: &mut Random, limit: u32) -> u32 {
+    let limit = usize::try_from(limit).expect("a limit that fits");
+    u32::try_from(random.below(limit)).expect("below a u32")
 }
 
 /// How many scenes `bulk_runs_match_running_dot_by_dot` tries, and the seed it starts from: from
@@ -63,7 +45,7 @@ fn scene_count_and_seed() -> (usize, u64) {
     let count = read("NUBO_RANDOM_SCENES").map_or(18, |count| {
         usize::try_from(count).expect("a scene count that fits")
     });
-    // xorshift64 never leaves 0, so a seed of 0 becomes 1.
+    // The generator never leaves 0, so a seed of 0 becomes 1.
     let seed = read("NUBO_RANDOM_SEED")
         .unwrap_or(0x2545_F491_4F6C_DD1D)
         .max(1);
@@ -82,7 +64,7 @@ const TIMINGS: [(Model, bool); 4] = [
 
 /// A PPU with random VRAM, OAM, palettes and registers that has just switched the LCD on.
 /// Objects are placed where they can show, and the window often is.
-fn random_scene(random: &mut TestRandom, model: Model, double_speed: bool) -> Gpu {
+fn random_scene(random: &mut Random, model: Model, double_speed: bool) -> Gpu {
     let mut gpu = Gpu::new();
     gpu.set_model(model);
     gpu.set_cgb_double_speed(double_speed);
@@ -118,7 +100,7 @@ fn random_scene(random: &mut TestRandom, model: Model, double_speed: bool) -> Gp
 /// Writes a random value to a random register that changes what mode 3 draws or when the STAT
 /// interrupt is requested, leaving the LCD on or off as it is. LYC and WY often get the current or
 /// the next line, where their late effects show.
-fn write_random_register(gpu: &mut Gpu, random: &mut TestRandom) {
+fn write_random_register(gpu: &mut Gpu, random: &mut Random) {
     let near_line = gpu.ly.wrapping_add(random.byte_below(2));
     let (address, value) = match random.below(9) {
         0 => (0xFF40, (gpu.lcdc & 0x80) | (random.byte() & 0x7F)),
@@ -130,7 +112,7 @@ fn write_random_register(gpu: &mut Gpu, random: &mut TestRandom) {
         5 if random.chance(50) => (0xFF4A, near_line),
         5 => (0xFF4A, random.byte_below(150)),
         6 => (0xFF4B, random.byte_below(170)),
-        7 => (0xFF46 + u16::from(random.byte_below(3)) + 1, random.byte()),
+        7 => (0xFF47 + u16::from(random.byte_below(3)), random.byte()),
         _ => (
             0x8000 + u16::try_from(random.below(0x2000)).expect("in VRAM"),
             random.byte(),
@@ -140,10 +122,10 @@ fn write_random_register(gpu: &mut Gpu, random: &mut TestRandom) {
 }
 
 /// Writes the same random value to the same random register of both PPUs.
-fn write_random_register_to_both(by_dot: &mut Gpu, in_bulk: &mut Gpu, random: &mut TestRandom) {
+fn write_random_register_to_both(by_dot: &mut Gpu, in_bulk: &mut Gpu, random: &mut Random) {
     let seed = random.next() | 1;
-    write_random_register(by_dot, &mut TestRandom(seed));
-    write_random_register(in_bulk, &mut TestRandom(seed));
+    write_random_register(by_dot, &mut Random(seed));
+    write_random_register(in_bulk, &mut Random(seed));
 }
 
 /// Runs `dots` dots one at a time, as `Gpu::run_dots` does without its shortcuts: `Gpu::tick_dot`
@@ -189,7 +171,7 @@ struct OamDmaCycle {
 /// The M-cycles of an OAM DMA transfer, as the address bus runs them (`address_bus/dma.rs`): one
 /// for each byte it copies, then one that frees OAM. Sometimes HALT holds the transfer for up to a
 /// few lines. The bytes place objects where they can show, as `random_scene` does.
-fn random_oam_dma(random: &mut TestRandom) -> VecDeque<OamDmaCycle> {
+fn random_oam_dma(random: &mut Random) -> VecDeque<OamDmaCycle> {
     let halt_at = random.chance(30).then(|| random.byte_below(OAM_DMA_BYTES));
     let mut m_cycles = VecDeque::new();
     for index in 0..OAM_DMA_BYTES {
@@ -220,17 +202,17 @@ fn random_oam_dma(random: &mut TestRandom) -> VecDeque<OamDmaCycle> {
 
 /// How many dots the LCD stays off or STOP mode lasts: mostly a few hundred, sometimes long enough
 /// for the PPU to deliver the blank frame it owes then.
-fn event_dots(random: &mut TestRandom) -> u32 {
+fn event_dots(random: &mut Random) -> u32 {
     if random.chance(10) {
-        DOTS_PER_FRAME / 2 + random.below(DOTS_PER_FRAME)
+        DOTS_PER_FRAME / 2 + dots_below(random, DOTS_PER_FRAME)
     } else {
-        100 + random.below(1500)
+        100 + dots_below(random, 1500)
     }
 }
 
 /// After a stretch without an event, starts one in both PPUs alike now and then (switching the LCD
 /// off, entering STOP mode or starting OAM DMA), or else often writes a random register.
-fn start_random_event(by_dot: &mut Gpu, in_bulk: &mut Gpu, random: &mut TestRandom) -> Event {
+fn start_random_event(by_dot: &mut Gpu, in_bulk: &mut Gpu, random: &mut Random) -> Event {
     match random.below(100) {
         0..2 => {
             let lcdc = random.byte() & 0x7F;
@@ -263,7 +245,7 @@ fn continue_event(
     dots: u32,
     by_dot: &mut Gpu,
     in_bulk: &mut Gpu,
-    random: &mut TestRandom,
+    random: &mut Random,
 ) -> Event {
     match event {
         Event::None => start_random_event(by_dot, in_bulk, random),
@@ -299,6 +281,37 @@ fn continue_event(
     }
 }
 
+/// How many dots both PPUs run before they are compared: one M-cycle (`m_cycle_dots`) during OAM
+/// DMA, and otherwise a random stretch that ends no later than `event` and the frame, which has
+/// `frame_dots_left` dots left. Some stretches end where most timing events are: in the first dots
+/// of the line after the one the PPU is at dot `line_dot` of, or about where its mode 3 ends.
+fn random_stretch(
+    event: &Event,
+    line_dot: u16,
+    frame_dots_left: u32,
+    m_cycle_dots: u8,
+    random: &mut Random,
+) -> u32 {
+    let longest = match event {
+        Event::OamDma(_) => return u32::from(m_cycle_dots),
+        Event::LcdOff { dots_left } | Event::Stopped { dots_left } => {
+            frame_dots_left.min(*dots_left)
+        }
+        Event::None => frame_dots_left,
+    };
+    let stretch = if random.chance(30) {
+        let dot = if random.chance(50) {
+            dots_below(random, 8)
+        } else {
+            240 + dots_below(random, 100)
+        };
+        u32::from(DOTS_PER_LINE - line_dot) + dot
+    } else {
+        1 + dots_below(random, 4000)
+    };
+    stretch.min(longest)
+}
+
 /// The dots after a bulk run that `Gpu::run_dots` promised the rest of the hardware can't see
 /// (`quiet_dots`), and whether they hold no STAT interrupt request either, as the address bus
 /// works it out for a read of IF (`AddressBus::ppu_read_can_wait`).
@@ -319,13 +332,6 @@ fn first_difference(expected: &Gpu, actual: &Gpu) -> Option<(String, String)> {
         .map(|(expected, actual)| (expected.to_owned(), actual.to_owned()))
 }
 
-fn serialize(gpu: &Gpu) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    gpu.serialize(&mut bytes)
-        .expect("writing to a Vec never fails");
-    bytes
-}
-
 /// Loads `state` into a new PPU of `model`.
 fn load(state: &[u8], model: Model) -> std::io::Result<Gpu> {
     let mut gpu = Gpu::new();
@@ -337,7 +343,7 @@ fn load(state: &[u8], model: Model) -> std::io::Result<Gpu> {
 #[test]
 fn bulk_runs_match_running_dot_by_dot() {
     let (count, seed) = scene_count_and_seed();
-    let mut random = TestRandom(seed);
+    let mut random = Random(seed);
     for case in 0..count {
         let (model, double_speed) = TIMINGS[case % TIMINGS.len()];
         let scene = random_scene(&mut random, model, double_speed);
@@ -361,38 +367,19 @@ fn bulk_runs_match_running_dot_by_dot() {
                 } else {
                     quiet.take()
                 };
-                let stretch = match &mut event {
-                    // OAM DMA runs one M-cycle at a time, with the PPU seeing the M-cycle's DMA
-                    // state from half an M-cycle in, as in `AddressBus::sync_all_but_timers`.
-                    Event::OamDma(m_cycles) => {
-                        let m_cycle = m_cycles.pop_front().expect("an M-cycle left");
-                        for gpu in [&mut by_dot, &mut in_bulk] {
-                            if let Some((index, value)) = m_cycle.copied {
-                                gpu.write_oam_from_dma(index, value);
-                            }
-                            gpu.set_oam_dma_access(m_cycle.access, m_cycle_dots / 2);
+                // OAM DMA runs with the PPU seeing the M-cycle's DMA state from half an M-cycle
+                // in, as in `AddressBus::sync_all_but_timers`.
+                if let Event::OamDma(m_cycles) = &mut event {
+                    let m_cycle = m_cycles.pop_front().expect("an M-cycle left");
+                    for gpu in [&mut by_dot, &mut in_bulk] {
+                        if let Some((index, value)) = m_cycle.copied {
+                            gpu.write_oam_from_dma(index, value);
                         }
-                        u32::from(m_cycle_dots)
+                        gpu.set_oam_dma_access(m_cycle.access, m_cycle_dots / 2);
                     }
-                    // Some stretches end where most timing events are: in the first dots of the
-                    // next line, or about where its mode 3 ends.
-                    _ if random.chance(30) => {
-                        let dot = if random.chance(50) {
-                            random.below(8)
-                        } else {
-                            240 + random.below(100)
-                        };
-                        u32::from(DOTS_PER_LINE - by_dot.line_dot) + dot
-                    }
-                    _ => 1 + random.below(4000),
-                };
-                let stretch = match event {
-                    Event::OamDma(_) => stretch,
-                    Event::LcdOff { dots_left } | Event::Stopped { dots_left } => {
-                        stretch.min(dots_left).min(left)
-                    }
-                    Event::None => stretch.min(left),
-                };
+                }
+                let stretch =
+                    random_stretch(&event, by_dot.line_dot, left, m_cycle_dots, &mut random);
                 // The quiet dots the last bulk run promised, while nothing touched the PPU since,
                 // must hold nothing the CPU could see without the PPU catching up.
                 let checked = promised.map_or(0, |promised| promised.dots.min(stretch));
@@ -413,7 +400,7 @@ fn bulk_runs_match_running_dot_by_dot() {
                 tick_dots(&mut by_dot, &mut by_dot_hdma, stretch - checked);
                 let mut bulk_left = stretch;
                 while bulk_left > 0 {
-                    let chunk = (1 + random.below(700)).min(bulk_left);
+                    let chunk = (1 + dots_below(&mut random, 700)).min(bulk_left);
                     let stat_interrupt_enabled = random.chance(50);
                     let dots = in_bulk.run_dots(chunk, &mut in_bulk_hdma, stat_interrupt_enabled);
                     quiet = Some(QuietDots {
@@ -489,12 +476,13 @@ fn bulk_runs_match_running_dot_by_dot() {
 
 #[test]
 fn a_loaded_save_state_carries_on_like_the_original() {
-    let mut random = TestRandom(0x9E37_79B9_7F4A_7C15);
+    let mut random = Random(0x9E37_79B9_7F4A_7C15);
     for case in 0..12 {
         let (model, double_speed) = TIMINGS[case % TIMINGS.len()];
         let mut original = random_scene(&mut random, model, double_speed);
         let mut hdma = HdmaState::new();
-        tick_dots(&mut original, &mut hdma, random.below(2 * DOTS_PER_FRAME));
+        let dots = dots_below(&mut random, 2 * DOTS_PER_FRAME);
+        tick_dots(&mut original, &mut hdma, dots);
         let state = serialize(&original);
 
         let mut loaded = load(&state, model).expect("a state the PPU wrote loads");
@@ -513,12 +501,14 @@ fn a_loaded_save_state_carries_on_like_the_original() {
 
 #[test]
 fn a_corrupted_save_state_is_rejected_or_runs_without_panicking() {
-    let mut random = TestRandom(0xD1B5_4A32_D192_ED03);
+    let mut random = Random(0xD1B5_4A32_D192_ED03);
+    let two_lines = 2 * u32::from(DOTS_PER_LINE);
     for (model, double_speed) in TIMINGS {
         let mut scene = random_scene(&mut random, model, double_speed);
         let mut hdma = HdmaState::new();
         // Into mode 3 of a line in the middle of the frame, with objects and the window about.
-        tick_dots(&mut scene, &mut hdma, DOTS_PER_FRAME + 70 * 456 + 120);
+        let dots = DOTS_PER_FRAME + 70 * u32::from(DOTS_PER_LINE) + 120;
+        tick_dots(&mut scene, &mut hdma, dots);
         let state = serialize(&scene);
 
         for offset in offsets_worth_corrupting(&state) {
@@ -527,8 +517,8 @@ fn a_corrupted_save_state_is_rejected_or_runs_without_panicking() {
                 corrupted[offset] = value;
                 if let Ok(mut gpu) = load(&corrupted, model) {
                     let mut hdma = HdmaState::new();
-                    gpu.run_dots(2 * 456, &mut hdma, true);
-                    tick_dots(&mut gpu, &mut hdma, 2 * 456);
+                    gpu.run_dots(two_lines, &mut hdma, true);
+                    tick_dots(&mut gpu, &mut hdma, two_lines);
                 }
             }
         }

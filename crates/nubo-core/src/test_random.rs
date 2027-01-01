@@ -24,4 +24,14 @@ impl Random {
     pub(crate) fn byte(&mut self) -> u8 {
         self.next() as u8
     }
+
+    /// A byte below `limit`.
+    pub(crate) fn byte_below(&mut self, limit: u8) -> u8 {
+        self.below(usize::from(limit)) as u8
+    }
+
+    /// True in `percent` of 100 calls, on average.
+    pub(crate) fn chance(&mut self, percent: usize) -> bool {
+        self.below(100) < percent
+    }
 }
