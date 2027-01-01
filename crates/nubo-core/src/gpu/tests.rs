@@ -6,18 +6,21 @@ use crate::gpu::{Gpu, OamDmaAccess};
 use crate::model::Model;
 use crate::serializable::Serializable;
 
+/// A DMG PPU that has just switched the LCD on.
 fn initialize_test_gpu() -> Gpu {
     let mut gpu = Gpu::new();
     gpu.set_lcdc(0b1000_0000);
     gpu
 }
 
+/// A DMG PPU with the LCD on, at `dot` of `line`.
 fn gpu_at(line: u8, dot: u16) -> Gpu {
     let mut gpu = initialize_test_gpu();
     gpu.set_frame_position(line, dot);
     gpu
 }
 
+/// Runs `dots` dots one at a time, with no HBlank DMA waiting for them.
 fn tick_dots(gpu: &mut Gpu, dots: u16) {
     let mut hdma = HdmaState::new();
     for _ in 0..dots {
@@ -269,9 +272,11 @@ fn should_set_byte_in_bank_0_of_video_ram() {
     assert_eq!(gpu.video_ram[0x1802], 0xA1);
 }
 
+/// The PPU's part of a save state.
 fn serialize(gpu: &Gpu) -> Vec<u8> {
     let mut bytes = Vec::new();
-    gpu.serialize(&mut bytes).unwrap();
+    gpu.serialize(&mut bytes)
+        .expect("writing to a Vec never fails");
     bytes
 }
 
@@ -329,11 +334,11 @@ fn stat_requests_until_line_end(gpu: &mut Gpu) -> (Vec<u16>, Option<u16>) {
     let line = gpu.line;
     let mut requests = Vec::new();
     let mut hblank_dot = None;
-    while gpu.line == line {
+    loop {
         gpu.stat_interrupt = false;
         gpu.tick_dot(&mut hdma);
         if gpu.line != line {
-            break;
+            return (requests, hblank_dot);
         }
         if gpu.stat_interrupt {
             requests.push(gpu.line_dot);
@@ -342,7 +347,6 @@ fn stat_requests_until_line_end(gpu: &mut Gpu) -> (Vec<u16>, Option<u16>) {
             hblank_dot = Some(gpu.line_dot);
         }
     }
-    (requests, hblank_dot)
 }
 
 #[test]
