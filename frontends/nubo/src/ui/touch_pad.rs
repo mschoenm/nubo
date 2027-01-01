@@ -17,9 +17,10 @@ use iced::advanced::{Clipboard, Shell, mouse, overlay};
 use iced::touch::{self, Finger};
 use iced::{
     Element, Event, Fill, Font, Length, Pixels, Point, Rectangle, Renderer, Size, Theme, Vector,
-    alignment,
+    alignment, window,
 };
 use nubo_core::Key;
+use nubo_frontend::haptics;
 
 /// The D-pad's four ends: their key, the way they point (across and down)
 /// and their arrow.
@@ -180,6 +181,9 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for TouchPad<'_, Message> 
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        if self.active && matches!(event, Event::Window(window::Event::RedrawRequested(_))) {
+            cover_for_haptics(&TouchLayout::new(layout.bounds(), self.aspect));
+        }
         if let Event::Touch(event) = *event
             && self.active
         {
@@ -289,6 +293,22 @@ fn picture_layout(layout: Layout<'_>) -> Layout<'_> {
         .children()
         .next()
         .expect("the layout keeps the picture")
+}
+
+/// Has an iPhone vibrate under the buttons, which takes something of its own
+/// over them (see `nubo_frontend::haptics`). The app takes it away once the
+/// buttons press nothing (`App::let_go_of_hidden_buttons`).
+fn cover_for_haptics(places: &TouchLayout) {
+    let [pad, others @ ..] = places.buttons();
+    let button = |bounds: Rectangle, round| haptics::Button {
+        x: bounds.x,
+        y: bounds.y,
+        width: bounds.width,
+        height: bounds.height,
+        round,
+    };
+    let [a, b, start, select, faces, pills] = others.map(|bounds| button(bounds, true));
+    haptics::cover(&[button(pad, false), a, b, start, select, faces, pills]);
 }
 
 /// Draws the buttons.
