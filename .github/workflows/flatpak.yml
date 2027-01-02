@@ -31,7 +31,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
-      LINTER: ghcr.io/flathub/flatpak-builder-lint@sha256:cdcbeadb16bd4d062298fdbfc739c478e504d3d213c08eec262ed366cab41b2e
+      LINTER: ghcr.io/flathub/flatpak-builder-lint@sha256:2fada5967829d078caedc2cfaefb3ad4709409a3f9e0671733e8f89ab4f1fed2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
