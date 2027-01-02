@@ -4,8 +4,11 @@
 //! [`Emulator`] is the entry point. Frontends choose the hardware when they
 //! create it with [`Emulator::new`], give it a ROM with [`Emulator::load_rom`], call
 //! [`Emulator::step_until_next_audio_buffer`] in a loop, play the returned
-//! audio, and draw [`Emulator::take_frame`] on screen. Player input goes in
-//! through [`Emulator::press_key`] and [`Emulator::set_controller_state`].
+//! audio, and draw [`Emulator::take_frame`] on screen. A frontend that is
+//! called once per frame uses [`Emulator::run_frame`] instead. Player input
+//! goes in through [`Emulator::press_key`] and
+//! [`Emulator::set_controller_states`], or all at once through
+//! [`Emulator::set_held_keys`].
 //!
 //! The modules themselves are private: everything frontends need is
 //! re-exported here, from the crate root (`nubo_core::Emulator`,
