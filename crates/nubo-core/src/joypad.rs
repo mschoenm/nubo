@@ -57,8 +57,9 @@ pub(crate) const SGB_PLAYERS: usize = 4;
 /// still holds it. The first player has the keyboard and every controller,
 /// until a Super Game Boy game asks for more players: then the first
 /// controller is the first player's, the second the second player's, and so
-/// on, up to four. Frontends without separate controllers for them, such as
-/// RetroArch's ports, set the other players' keys with `set_player_keys`.
+/// on, up to four. Frontends that read players rather than controllers set
+/// the other players' keys with `set_player_keys`, or every player's at once
+/// with `set_held_keys`, as the RetroArch core does.
 ///
 /// Save states keep what the game set (the group select bits and, on a
 /// Super Game Boy, how many players it reads and which one is current), the
@@ -107,7 +108,7 @@ pub(crate) struct Joypad {
     #[serializable(skip)]
     other_controller_keys: u8,
     /// Keys the frontend holds for the second to fourth players itself
-    /// (`set_player_keys`).
+    /// (`set_player_keys` and `set_held_keys`).
     #[serializable(skip)]
     player_keys: [u8; SGB_PLAYERS - 1],
     /// Set when a loaded save state's buttons differ from the ones the keys
@@ -179,6 +180,11 @@ fn key_mask(key: Key) -> u8 {
         Key::Up => 1 << (DIRECTIONAL_KEYS_SHIFT + UP_BIT),
         Key::Down => 1 << (DIRECTIONAL_KEYS_SHIFT + DOWN_BIT),
     }
+}
+
+/// The byte with the bits of all `keys` set, as laid out by `key_mask`.
+fn keys_mask(keys: impl IntoIterator<Item = Key>) -> u8 {
+    keys.into_iter().fold(0, |held, key| held | key_mask(key))
 }
 
 impl Joypad {
@@ -283,11 +289,14 @@ impl Joypad {
         }
     }
 
+    /// Holds `key` on the keyboard, which plays the first player.
     pub(super) fn press_key(&mut self, key: Key) {
         self.keyboard_keys |= key_mask(key);
         self.update_buttons();
     }
 
+    /// Lets go of `key` on the keyboard. A controller that holds the same
+    /// button keeps it held.
     pub(super) fn release_key(&mut self, key: Key) {
         self.keyboard_keys &= !key_mask(key);
         self.update_buttons();
@@ -297,11 +306,7 @@ impl Joypad {
     /// the first controller's first. Controllers that aren't there hold
     /// nothing.
     pub(super) fn set_controller_states(&mut self, states: &[ControllerState]) {
-        let keys = |state: &ControllerState| {
-            self.controller_mapping
-                .pressed_keys(state)
-                .fold(0, |keys, key| keys | key_mask(key))
-        };
+        let keys = |state: &ControllerState| keys_mask(self.controller_mapping.pressed_keys(state));
         let mut controller_keys = [0; SGB_PLAYERS];
         for (held, state) in controller_keys.iter_mut().zip(states) {
             *held = keys(state);
@@ -314,9 +319,8 @@ impl Joypad {
         self.update_buttons();
     }
 
-    /// Replaces the keys a frontend holds for `player` (2 to 4) itself, such
-    /// as RetroArch for its second to fourth ports. Other players are
-    /// ignored.
+    /// Replaces the keys a frontend holds for `player` (2 to 4) itself.
+    /// Other players are ignored.
     pub(super) fn set_player_keys(&mut self, player: u8, keys: &[Key]) {
         let Some(held) = usize::from(player)
             .checked_sub(2)
@@ -324,7 +328,7 @@ impl Joypad {
         else {
             return;
         };
-        *held = keys.iter().fold(0, |held, &key| held | key_mask(key));
+        *held = keys_mask(keys.iter().copied());
         self.update_buttons();
     }
 
@@ -335,9 +339,9 @@ impl Joypad {
     /// interrupt only depends on the buttons held before and after.
     pub(super) fn set_held_keys(&mut self, players: &[&[Key]]) {
         let held = |player: usize| {
-            players.get(player).map_or(0, |keys| {
-                keys.iter().fold(0, |held, &key| held | key_mask(key))
-            })
+            players
+                .get(player)
+                .map_or(0, |keys| keys_mask(keys.iter().copied()))
         };
         self.keyboard_keys = held(0);
         for (index, keys) in self.player_keys.iter_mut().enumerate() {
@@ -386,7 +390,7 @@ impl Joypad {
         true
     }
 
-    /// Recomputes the button bits from the keyboard and controller keys, and
+    /// Recomputes the buttons from the keys held now (`combine_keys`), and
     /// requests the joypad interrupt when that pulls an input line low.
     fn update_buttons(&mut self) {
         let previous_lines = self.input_lines();
