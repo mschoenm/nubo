@@ -446,9 +446,9 @@ impl Emulator {
 
     /// Holds `keys` for the second, third or fourth `player` of a Super Game
     /// Boy's multitap (2 to 4; other numbers are ignored), for a frontend
-    /// that reads them as players rather than as controllers, such as
-    /// RetroArch's ports. A game only reads them once it asks for more than
-    /// one player.
+    /// that reads them as players rather than as controllers. A game only
+    /// reads them once it asks for more than one player.
+    /// [`Emulator::set_held_keys`] sets every player's keys at once.
     pub fn set_player_keys(&mut self, player: u8, keys: &[Key]) {
         self.address_bus_mut().set_player_keys(player, keys);
     }
