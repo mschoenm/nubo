@@ -466,9 +466,10 @@ impl Joypad {
 mod tests {
     use super::*;
     use crate::controller::ControllerButton;
+    use crate::serializable::FieldWriter;
 
     #[test]
-    fn reads_from_directional_keys() {
+    fn reads_from_directional_buttons() {
         let mut joypad = Joypad::new();
         joypad.set_group_select(0x20);
         joypad.set_directional_buttons(0x4);
@@ -478,7 +479,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_from_select_keys() {
+    fn reads_from_action_buttons() {
         let mut joypad = Joypad::new();
         joypad.set_group_select(0x10);
         joypad.set_directional_buttons(0x4);
@@ -496,150 +497,49 @@ mod tests {
         assert_eq!(joypad.group_select(), 0x20);
     }
 
+    /// Each key, with what `directional_buttons` and `action_buttons` give
+    /// while only that key is held.
+    const KEYS_HELD_ALONE: [(Key, u8, u8); 8] = [
+        (Key::Down, 0x7, 0xF),
+        (Key::Up, 0xB, 0xF),
+        (Key::Left, 0xD, 0xF),
+        (Key::Right, 0xE, 0xF),
+        (Key::Start, 0xF, 0x7),
+        (Key::Select, 0xF, 0xB),
+        (Key::B, 0xF, 0xD),
+        (Key::A, 0xF, 0xE),
+    ];
+
     #[test]
-    fn stores_down_key_press() {
-        let mut joypad = Joypad::new();
-        joypad.set_directional_buttons(0xF);
-        joypad.set_action_buttons(0xF);
-        joypad.press_key(Key::Down);
-        assert_eq!(joypad.directional_buttons(), 0x7);
+    fn pressing_a_key_clears_only_its_bit() {
+        for (key, directions, actions) in KEYS_HELD_ALONE {
+            let mut joypad = Joypad::new();
+            joypad.press_key(key);
+            assert_eq!(
+                (joypad.directional_buttons(), joypad.action_buttons()),
+                (directions, actions),
+                "{key:?}"
+            );
+        }
     }
 
     #[test]
-    fn stores_down_key_release() {
-        let mut joypad = Joypad::new();
-        joypad.set_directional_buttons(0x7);
-        joypad.set_action_buttons(0xF);
-        joypad.release_key(Key::Down);
-        assert_eq!(joypad.directional_buttons(), 0xF);
+    fn releasing_a_key_sets_only_its_bit() {
+        for (key, directions, actions) in KEYS_HELD_ALONE {
+            let mut joypad = Joypad::new();
+            for (held, ..) in KEYS_HELD_ALONE {
+                joypad.press_key(held);
+            }
+            joypad.release_key(key);
+            assert_eq!(
+                (joypad.directional_buttons(), joypad.action_buttons()),
+                (directions ^ 0xF, actions ^ 0xF),
+                "{key:?}"
+            );
+        }
     }
 
-    #[test]
-    fn stores_up_key_press() {
-        let mut joypad = Joypad::new();
-        joypad.set_directional_buttons(0xF);
-        joypad.set_action_buttons(0xF);
-        joypad.press_key(Key::Up);
-        assert_eq!(joypad.directional_buttons(), 0xB);
-    }
-
-    #[test]
-    fn stores_up_key_release() {
-        let mut joypad = Joypad::new();
-        joypad.set_directional_buttons(0xB);
-        joypad.set_action_buttons(0xF);
-        joypad.release_key(Key::Up);
-        assert_eq!(joypad.directional_buttons(), 0xF);
-    }
-
-    #[test]
-    fn stores_left_key_press() {
-        let mut joypad = Joypad::new();
-        joypad.set_directional_buttons(0xF);
-        joypad.set_action_buttons(0xF);
-        joypad.press_key(Key::Left);
-        assert_eq!(joypad.directional_buttons(), 0xD);
-    }
-
-    #[test]
-    fn stores_left_key_release() {
-        let mut joypad = Joypad::new();
-        joypad.set_directional_buttons(0xD);
-        joypad.set_action_buttons(0xF);
-        joypad.release_key(Key::Left);
-        assert_eq!(joypad.directional_buttons(), 0xF);
-    }
-
-    #[test]
-    fn stores_right_key_press() {
-        let mut joypad = Joypad::new();
-        joypad.set_directional_buttons(0xF);
-        joypad.set_action_buttons(0xF);
-        joypad.press_key(Key::Right);
-        assert_eq!(joypad.directional_buttons(), 0xE);
-    }
-
-    #[test]
-    fn stores_right_key_release() {
-        let mut joypad = Joypad::new();
-        joypad.set_directional_buttons(0xE);
-        joypad.set_action_buttons(0xF);
-        joypad.release_key(Key::Right);
-        assert_eq!(joypad.directional_buttons(), 0xF);
-    }
-
-    #[test]
-    fn stores_start_key_press() {
-        let mut joypad = Joypad::new();
-        joypad.set_directional_buttons(0xF);
-        joypad.set_action_buttons(0xF);
-        joypad.press_key(Key::Start);
-        assert_eq!(joypad.action_buttons(), 0x7);
-    }
-
-    #[test]
-    fn stores_start_key_release() {
-        let mut joypad = Joypad::new();
-        joypad.set_directional_buttons(0xF);
-        joypad.set_action_buttons(0x7);
-        joypad.release_key(Key::Start);
-        assert_eq!(joypad.action_buttons(), 0xF);
-    }
-
-    #[test]
-    fn stores_select_key_press() {
-        let mut joypad = Joypad::new();
-        joypad.set_directional_buttons(0xF);
-        joypad.set_action_buttons(0xF);
-        joypad.press_key(Key::Select);
-        assert_eq!(joypad.action_buttons(), 0xB);
-    }
-
-    #[test]
-    fn stores_select_key_release() {
-        let mut joypad = Joypad::new();
-        joypad.set_directional_buttons(0xF);
-        joypad.set_action_buttons(0xB);
-        joypad.release_key(Key::Select);
-        assert_eq!(joypad.action_buttons(), 0xF);
-    }
-
-    #[test]
-    fn stores_b_key_press() {
-        let mut joypad = Joypad::new();
-        joypad.set_directional_buttons(0xF);
-        joypad.set_action_buttons(0xF);
-        joypad.press_key(Key::B);
-        assert_eq!(joypad.action_buttons(), 0xD);
-    }
-
-    #[test]
-    fn stores_b_key_release() {
-        let mut joypad = Joypad::new();
-        joypad.set_directional_buttons(0xF);
-        joypad.set_action_buttons(0xD);
-        joypad.release_key(Key::B);
-        assert_eq!(joypad.action_buttons(), 0xF);
-    }
-
-    #[test]
-    fn stores_a_key_press() {
-        let mut joypad = Joypad::new();
-        joypad.set_directional_buttons(0xF);
-        joypad.set_action_buttons(0xF);
-        joypad.press_key(Key::A);
-        assert_eq!(joypad.action_buttons(), 0xE);
-    }
-
-    #[test]
-    fn stores_a_key_release() {
-        let mut joypad = Joypad::new();
-        joypad.set_directional_buttons(0xF);
-        joypad.set_action_buttons(0xE);
-        joypad.release_key(Key::A);
-        assert_eq!(joypad.action_buttons(), 0xF);
-    }
-
+    /// A controller that holds only `button`.
     fn controller_pressing(button: ControllerButton) -> ControllerState {
         let mut state = ControllerState::new();
         state.set_button(button, true);
@@ -841,14 +741,18 @@ mod tests {
         assert!(joypad.interrupt());
     }
 
+    /// The joypad's part of a save state.
+    fn save(joypad: &Joypad) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        joypad.serialize(&mut bytes).unwrap();
+        bytes
+    }
+
     #[test]
     fn a_loaded_state_with_more_players_gives_each_controller_its_player() {
-        use crate::serializable::Serializable;
-
         let mut saved = Joypad::new();
         saved.write_byte_with_sgb_players(0x30, Some(2));
-        let mut bytes = Vec::new();
-        saved.serialize(&mut bytes).unwrap();
+        let bytes = save(&saved);
 
         let mut joypad = Joypad::new();
         joypad.set_controller_states(&[
@@ -893,10 +797,7 @@ mod tests {
     /// Loads `state` the way `Emulator::load_state` does: over the state of
     /// a joypad just after power-on.
     fn load(joypad: &mut Joypad, state: &[u8]) {
-        use crate::serializable::Serializable;
-
-        let mut power_on = Vec::new();
-        Joypad::new().serialize(&mut power_on).unwrap();
+        let power_on = save(&Joypad::new());
         for state in [power_on.as_slice(), state] {
             joypad.deserialize(&mut &state[..]).unwrap();
             joypad.finish_loading_save_state(true);
@@ -905,14 +806,11 @@ mod tests {
 
     #[test]
     fn a_loaded_state_keeps_every_players_buttons_until_the_keys_held_now_take_over() {
-        use crate::serializable::Serializable;
-
         let mut saved = Joypad::new();
         saved.write_byte_with_sgb_players(0x10, Some(2));
         saved.press_key(Key::A);
         saved.set_player_keys(2, &[Key::B]);
-        let mut bytes = Vec::new();
-        saved.serialize(&mut bytes).unwrap();
+        let bytes = save(&saved);
 
         let mut joypad = Joypad::new();
         joypad.set_player_keys(2, &[Key::Start]);
@@ -931,12 +829,9 @@ mod tests {
 
     #[test]
     fn a_loaded_state_holding_the_keys_held_now_has_nothing_to_take_over() {
-        use crate::serializable::Serializable;
-
         let mut saved = Joypad::new();
         saved.press_key(Key::Up);
-        let mut bytes = Vec::new();
-        saved.serialize(&mut bytes).unwrap();
+        let bytes = save(&saved);
 
         let mut joypad = Joypad::new();
         joypad.press_key(Key::Up);
@@ -948,8 +843,6 @@ mod tests {
     /// the keys held now, without an interrupt.
     #[test]
     fn a_state_without_the_buttons_keeps_the_keys_held_now() {
-        use crate::serializable::FieldWriter;
-
         let mut old_state = Vec::new();
         let mut fields = FieldWriter::new(&mut old_state);
         fields.field("group_select", &0x10u8).unwrap();
